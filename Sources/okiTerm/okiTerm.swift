@@ -111,7 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             let key = action == .togglePanel ? "showPanel" : "showEye" // same keys as the @AppStorage
             let d = UserDefaults.standard
             d.set(!(d.object(forKey: key) as? Bool ?? true), forKey: key)
-        case .startClaude: tabs.current?.startClaude(model: UserDefaults.standard.string(forKey: "model") ?? "opus")
+        case .startClaude: tabs.current?.startClaude()
         case .openFolder: tabs.current?.openFolder()
         case .fontBigger: Theme.zoom(1, terms: tabs.sessions.map(\.term))
         case .fontSmaller: Theme.zoom(-1, terms: tabs.sessions.map(\.term))
@@ -300,13 +300,18 @@ final class Session: ObservableObject, Identifiable {
     /// Current folder of whatever runs in the foreground (shell or claude).
     var directory: String? { foregroundPid.flatMap(cwd(of:)) }
 
-    func startClaude(model: String) {
+    /// This tab's model; new tabs start with the last one picked anywhere.
+    var model = UserDefaults.standard.string(forKey: "model") ?? "opus"
+
+    func startClaude() {
         if claudeRunning { return NSSound.beep() }
         send("claude --model \(model)\r") // the zsh `claude` wrapper adds okiTerm's --settings
     }
 
     /// Inside a running claude session `/model x` switches in place.
     func switchModel(_ model: String) {
+        self.model = model
+        UserDefaults.standard.set(model, forKey: "model")
         if claudeRunning { send("/model \(model)\r") }
     }
 
@@ -376,7 +381,6 @@ final class Session: ObservableObject, Identifiable {
 
 struct ContentView: View {
     @ObservedObject var tabs: Tabs
-    @AppStorage("model") private var model = "opus"
     @AppStorage("showPanel") private var showPanel = true
     @AppStorage("showEye") private var showEye = true
     @AppStorage("eyeColor") private var eyeColor = 1
@@ -424,11 +428,14 @@ struct ContentView: View {
         .toolbar {
             ToolbarItemGroup {
                 Button("Klasör", systemImage: "folder") { tabs.current?.openFolder() }
-                Picker("Model", selection: $model) {
+                // Shows and sets the current tab's model (each tab keeps its own).
+                Picker("Model", selection: Binding(
+                    get: { tabs.current?.model ?? "opus" },
+                    set: { new in tabs.current?.switchModel(new); tabs.objectWillChange.send() }
+                )) {
                     ForEach(models, id: \.self) { Text($0.capitalized).tag($0) }
                 }
-                .onChange(of: model) { _, new in tabs.current?.switchModel(new) }
-                Button("Claude", systemImage: "sparkles") { tabs.current?.startClaude(model: model) }
+                Button("Claude", systemImage: "sparkles") { tabs.current?.startClaude() }
                     .help("Claude'u başlat (\(Keymap.shared.bindings[.startClaude]?.display ?? "—"))")
                 Button("Panel", systemImage: "sidebar.right") { showPanel.toggle() }
                     .help("Sağ panel (\(Keymap.shared.bindings[.togglePanel]?.display ?? "—"))")
