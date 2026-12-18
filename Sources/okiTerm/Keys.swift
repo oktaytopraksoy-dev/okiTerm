@@ -9,6 +9,7 @@ enum Action: String, CaseIterable, Codable {
     case focusPanel, focusTerminal, togglePanel, toggleEye
     case startClaude, openFolder
     case fontBigger, fontSmaller, fontReset
+    case find, clearScreen
     case newline, deleteLine, lineStart, lineEnd
 
     var title: String {
@@ -26,6 +27,8 @@ enum Action: String, CaseIterable, Codable {
         case .fontBigger: "Yazıyı büyüt"
         case .fontSmaller: "Yazıyı küçült"
         case .fontReset: "Yazı boyutunu sıfırla"
+        case .find: "Terminalde ara"
+        case .clearScreen: "Ekranı temizle"
         case .newline: "Yeni satır (Claude)"
         case .deleteLine: "Satırı sil"
         case .lineStart: "Satır başı"
@@ -38,7 +41,7 @@ enum Action: String, CaseIterable, Codable {
         case .newTab, .closeTab, .nextTab, .prevTab: "sekmeler"
         case .focusPanel, .focusTerminal, .togglePanel, .toggleEye: "panel"
         case .startClaude, .openFolder: "claude"
-        case .fontBigger, .fontSmaller, .fontReset: "görünüm"
+        case .fontBigger, .fontSmaller, .fontReset, .find, .clearScreen: "görünüm"
         case .newline, .deleteLine, .lineStart, .lineEnd: "düzenleme"
         }
     }
@@ -125,6 +128,8 @@ final class Keymap: ObservableObject {
         .fontBigger: Shortcut(27, .command, "*"),
         .fontSmaller: Shortcut(24, .command, "-"),
         .fontReset: Shortcut(29, .command, "0"),
+        .find: Shortcut(3, .command, "f"),
+        .clearScreen: Shortcut(40, .command, "k"),
         .newline: Shortcut(36, .shift, "\r"),
         .deleteLine: Shortcut(51, .command, ""),
         .lineStart: Shortcut(123, .command, ""),

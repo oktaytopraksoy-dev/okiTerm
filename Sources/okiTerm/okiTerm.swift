@@ -116,6 +116,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         case .fontBigger: Theme.zoom(1, terms: tabs.sessions.map(\.term))
         case .fontSmaller: Theme.zoom(-1, terms: tabs.sessions.map(\.term))
         case .fontReset: Theme.zoom(nil, terms: tabs.sessions.map(\.term))
+        case .find:
+            // SwiftTerm's own find bar (next/prev, case, regex) opens from a Find menu item's tag.
+            let item = NSMenuItem()
+            item.tag = Int(NSFindPanelAction.showFindPanel.rawValue)
+            tabs.current?.term.performFindPanelAction(item)
+        case .clearScreen:
+            // Like Terminal.app: drop scrollback, then Ctrl+L so the shell/claude redraws clean.
+            guard let term = tabs.current?.term else { return false }
+            term.feed(text: "\u{1B}[H\u{1B}[2J\u{1B}[3J") // home, clear screen, drop scrollback
+            term.send([0x0C])
         default: return false
         }
         return true
