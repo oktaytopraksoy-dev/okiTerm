@@ -23,6 +23,12 @@ enum ClaudeBridge {
     static func install() {
         let fm = FileManager.default
         try? fm.createDirectory(at: stateDir, withIntermediateDirectories: true)
+        // Tab files left by a crash or kill belong to tabs that no longer exist. last.json stays:
+        // usage limits are per account and still valid.
+        for f in (try? fm.contentsOfDirectory(at: stateDir, includingPropertiesForKeys: nil)) ?? []
+        where f.lastPathComponent != "last.json" {
+            try? fm.removeItem(at: f)
+        }
         let statusline = dir.appendingPathComponent("statusline.sh").path
         let hook = dir.appendingPathComponent("hook.sh").path
 
