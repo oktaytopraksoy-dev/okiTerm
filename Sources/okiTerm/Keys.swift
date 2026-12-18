@@ -1,0 +1,265 @@
+import GregKit
+import AppKit
+import SwiftUI
+
+/// Everything a shortcut can do. Raw values are the keys in ~/.okiterm/keybindings.json.
+enum Action: String, CaseIterable, Codable {
+    case newTab, closeTab, nextTab, prevTab
+    case focusPanel, focusTerminal, togglePanel, toggleEye
+    case startClaude, openFolder
+    case newline, deleteLine, lineStart, lineEnd
+
+    var title: String {
+        switch self {
+        case .newTab: "Yeni sekme"
+        case .closeTab: "Sekmeyi kapat"
+        case .nextTab: "Sonraki sekme"
+        case .prevTab: "Önceki sekme"
+        case .focusPanel: "Panele geç"
+        case .focusTerminal: "Terminale dön"
+        case .togglePanel: "Paneli aç/kapat"
+        case .toggleEye: "Gözü (greg) aç/kapat"
+        case .startClaude: "Claude'u başlat"
+        case .openFolder: "Klasör aç"
+        case .newline: "Yeni satır (Claude)"
+        case .deleteLine: "Satırı sil"
+        case .lineStart: "Satır başı"
+        case .lineEnd: "Satır sonu"
+        }
+    }
+
+    var group: String {
+        switch self {
+        case .newTab, .closeTab, .nextTab, .prevTab: "sekmeler"
+        case .focusPanel, .focusTerminal, .togglePanel, .toggleEye: "panel"
+        case .startClaude, .openFolder: "claude"
+        case .newline, .deleteLine, .lineStart, .lineEnd: "düzenleme"
+        }
+    }
+
+    /// Editing actions type control bytes into the terminal; they only apply while it has focus.
+    var terminalBytes: [UInt8]? {
+        switch self {
+        case .newline: [0x1B, 0x0D] // ESC CR = newline in Claude Code
+        case .deleteLine: [0x15]    // Ctrl+U
+        case .lineStart: [0x01]     // Ctrl+A
+        case .lineEnd: [0x05]       // Ctrl+E
+        default: nil
+        }
+    }
+}
+
+/// A key + modifiers. Matched by keyCode (physical key), so it works on any keyboard layout.
+struct Shortcut: Codable, Hashable {
+    var keyCode: UInt16
+    var mods: UInt
+    var char: String // for display only
+
+    static let relevant: NSEvent.ModifierFlags = [.command, .shift, .option, .control]
+
+    init(_ keyCode: UInt16, _ mods: NSEvent.ModifierFlags, _ char: String) {
+        self.keyCode = keyCode
+        self.mods = mods.intersection(Self.relevant).rawValue
+        self.char = char
+    }
+
+    init(event: NSEvent) {
+        self.init(event.keyCode, event.modifierFlags, event.charactersIgnoringModifiers ?? "")
+    }
+
+    func matches(_ event: NSEvent) -> Bool {
+        event.keyCode == keyCode && event.modifierFlags.intersection(Self.relevant).rawValue == mods
+    }
+
+    var display: String {
+        let m = NSEvent.ModifierFlags(rawValue: mods)
+        var s = ""
+        if m.contains(.control) { s += "⌃" }
+        if m.contains(.option) { s += "⌥" }
+        if m.contains(.shift) { s += "⇧" }
+        if m.contains(.command) { s += "⌘" }
+        let names: [UInt16: String] = [36: "⏎", 48: "⇥", 49: "space", 51: "⌫", 53: "esc", 117: "⌦",
+                                       123: "←", 124: "→", 125: "↓", 126: "↑"]
+        return s + (names[keyCode] ?? char.uppercased())
+    }
+}
+
+@MainActor
+final class Keymap: ObservableObject {
+    static let shared = Keymap()
+    static let url = ClaudeBridge.dir.appendingPathComponent("keybindings.json")
+
+    static let defaults: [Action: Shortcut] = [
+        .newTab: Shortcut(17, .command, "t"),
+        .closeTab: Shortcut(13, .command, "w"),
+        .nextTab: Shortcut(30, [.command, .shift], "]"),
+        .prevTab: Shortcut(33, [.command, .shift], "["),
+        .focusPanel: Shortcut(30, .command, "]"),
+        .focusTerminal: Shortcut(33, .command, "["),
+        .togglePanel: Shortcut(35, [.command, .shift], "p"),
+        .toggleEye: Shortcut(14, [.command, .shift], "e"),
+        .startClaude: Shortcut(40, [.command, .shift], "k"),
+        .openFolder: Shortcut(31, [.command, .shift], "o"),
+        .newline: Shortcut(36, .shift, "\r"),
+        .deleteLine: Shortcut(51, .command, ""),
+        .lineStart: Shortcut(123, .command, ""),
+        .lineEnd: Shortcut(124, .command, ""),
+    ]
+
+    @Published private(set) var bindings: [Action: Shortcut]
+    @Published var recording: Action?
+    @Published private(set) var note: String?
+
+    private init() {
+        // Missing or unknown entries fall back to defaults; a broken file never blocks the app.
+        var b = Self.defaults
+        if let data = try? Data(contentsOf: Self.url),
+           let saved = try? JSONDecoder().decode([String: Shortcut?].self, from: data) {
+            for (key, value) in saved {
+                guard let action = Action(rawValue: key) else { continue }
+                b[action] = value // null = deliberately unbound
+            }
+        }
+        bindings = b
+    }
+
+    func action(for event: NSEvent) -> Action? {
+        bindings.first { $0.value.matches(event) }?.key
+    }
+
+    /// Next key press while recording: esc cancels, a lone ⌫ unbinds, anything else is assigned.
+    func record(_ event: NSEvent) {
+        guard let action = recording else { return }
+        let mods = event.modifierFlags.intersection(Shortcut.relevant)
+        defer { recording = nil }
+        switch (event.keyCode, mods.isEmpty) {
+        case (53, true): note = nil
+        case (51, true):
+            bindings[action] = nil
+            note = "\(action.title): kısayol kaldırıldı"
+            save()
+        case (_, true):
+            note = "En az bir değiştirici tuş gerekli (⌘ ⌥ ⌃ ⇧)"
+        default:
+            let shortcut = Shortcut(event: event)
+            if let taken = bindings.first(where: { $0.value == shortcut && $0.key != action })?.key {
+                bindings[taken] = nil
+                note = "\(shortcut.display) \"\(taken.title)\" eyleminden alındı"
+            } else {
+                note = nil
+            }
+            bindings[action] = shortcut
+            save()
+        }
+    }
+
+    func reset() {
+        bindings = Self.defaults
+        note = "Varsayılanlara dönüldü"
+        save()
+    }
+
+    private func save() {
+        let out = Dictionary(uniqueKeysWithValues: Action.allCases.map { ($0.rawValue, bindings[$0]) })
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try? encoder.encode(out).write(to: Self.url)
+    }
+}
+
+// MARK: - Settings window (⌘,)
+
+struct KeyboardSettings: View {
+    @ObservedObject private var keymap = Keymap.shared
+    private let groups = ["sekmeler", "panel", "claude", "düzenleme"]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("# satıra tıkla, yeni kısayola bas · esc iptal · ⌫ kaldır").foregroundStyle(Ansi.dim)
+                ForEach(groups, id: \.self) { group in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(group).foregroundStyle(Ansi.yellow)
+                        ForEach(Action.allCases.filter { $0.group == group }, id: \.self) { action in
+                            BindingRow(action: action)
+                        }
+                    }
+                }
+                EyeColorRow()
+                HStack(spacing: 0) {
+                    Text("⌘1…⌘9").foregroundStyle(Ansi.cyan)
+                    Text("  sekmeye git (sabit)").foregroundStyle(Ansi.dim)
+                }
+                if let note = keymap.note { Text(note).foregroundStyle(Ansi.yellow) }
+                HStack(spacing: 16) {
+                    Text("[ varsayılana dön ]").foregroundStyle(Ansi.red).onTapGesture { keymap.reset() }
+                    Text("[ json'u aç ]").foregroundStyle(Ansi.cyan).onTapGesture {
+                        NSWorkspace.shared.open(Keymap.url)
+                    }
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .font(Ansi.font)
+        .foregroundStyle(Ansi.text)
+        .background(Color.black)
+        .frame(width: 480, height: 600)
+        .preferredColorScheme(.dark)
+        .onDisappear { keymap.recording = nil }
+    }
+}
+
+/// Göz rengi: click cycles through greg's presets.
+private struct EyeColorRow: View {
+    @AppStorage("eyeColor") private var eyeColor = 1
+    @AppStorage("hideEyeInClaude") private var hideEyeInClaude = true
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("göz").foregroundStyle(Ansi.yellow)
+            HStack(spacing: 0) {
+                Text("renk").foregroundStyle(Ansi.white)
+                Spacer()
+                Text("[ \(Greg.colors[eyeColor.clamped(0, Greg.colors.count - 1)].name) ▸ ]").foregroundStyle(Ansi.cyan)
+            }
+            .padding(.horizontal, 4)
+            .contentShape(Rectangle())
+            .onTapGesture { eyeColor = (eyeColor + 1) % Greg.colors.count }
+            HStack(spacing: 0) {
+                Text("claude açılınca gözü kapat").foregroundStyle(Ansi.white)
+                Spacer()
+                Text(hideEyeInClaude ? "[✓]" : "[ ]").foregroundStyle(hideEyeInClaude ? Ansi.green : Ansi.dim)
+            }
+            .padding(.horizontal, 4)
+            .contentShape(Rectangle())
+            .onTapGesture { hideEyeInClaude.toggle() }
+        }
+    }
+}
+
+private struct BindingRow: View {
+    let action: Action
+    @ObservedObject private var keymap = Keymap.shared
+    @State private var hover = false
+
+    var body: some View {
+        let recording = keymap.recording == action
+        HStack(spacing: 0) {
+            Text(action.title).foregroundStyle(Ansi.white)
+            Spacer()
+            if recording {
+                Text("[ tuşa bas… ]").foregroundStyle(Color.black).background(Ansi.cyan)
+            } else if let s = keymap.bindings[action] {
+                Text("[ \(s.display) ]").foregroundStyle(Ansi.cyan)
+            } else {
+                Text("[ — ]").foregroundStyle(Ansi.dim)
+            }
+        }
+        .padding(.vertical, 2)
+        .padding(.horizontal, 4)
+        .background(hover || recording ? Ansi.line.opacity(0.6) : .clear)
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .onTapGesture { keymap.recording = recording ? nil : action }
+    }
+}
