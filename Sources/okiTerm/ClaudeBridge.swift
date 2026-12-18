@@ -42,9 +42,6 @@ enum ClaudeBridge {
             d="$HOME/.okiterm/state"
             f="$d/${OKITERM_TAB:-none}.json"
             cat > "$f.tmp" && cp "$f.tmp" "$d/last.json" && mv "$f.tmp" "$f"
-            # Debug trail: proves Claude ran this script (kept to the last 50 lines).
-            echo "$(date '+%F %T') tab=${OKITERM_TAB:-none}" >> "$HOME/.okiterm/statusline.log"
-            tail -n 50 "$HOME/.okiterm/statusline.log" > "$d/.log" && mv "$d/.log" "$HOME/.okiterm/statusline.log"
             [ -n "$OKITERM_USER_STATUSLINE" ] && sh -c "$OKITERM_USER_STATUSLINE" < "$f"
             exit 0
             """,
