@@ -54,7 +54,7 @@ final class PanelModel: ObservableObject {
     @Published private(set) var note: (text: String, ok: Bool)?
     @Published private(set) var installing: String?
     weak var session: Session?
-    private lazy var market = Market.all()
+    private var market = Market.all()
 
     var results: [MarketPlugin] { Array(Market.search(market, query).prefix(8)) }
     var resultCount: Int { Market.search(market, query).count }
@@ -167,6 +167,7 @@ final class PanelModel: ObservableObject {
 
     func focus() {
         guard project != nil else { return NSSound.beep() }
+        market = Market.all() // pick up marketplaces added since launch; search only runs while focused
         focused = true
         if cursor == nil || !items.contains(where: { $0.id == cursor }) { cursor = items.first?.id }
         NSApp.keyWindow?.makeFirstResponder(nil) // terminal stops receiving keys
