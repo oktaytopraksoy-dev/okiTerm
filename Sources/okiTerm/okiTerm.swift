@@ -232,12 +232,19 @@ final class Session: ObservableObject, Identifiable {
         env["OKITERM_USER_ZDOTDIR"] = env["ZDOTDIR"] ?? NSHomeDirectory()
         env["ZDOTDIR"] = ClaudeBridge.dir.appendingPathComponent("zsh").path
         let shell = env["SHELL"] ?? "/bin/zsh"
-        // Login shell so PATH from .zprofile/.zshrc is loaded (Finder launches get a bare PATH).
+        // Login shell so PATH from the user's profile is loaded (Finder launches get a bare PATH).
+        // Each shell also gets a `claude` wrapper that adds okiTerm's --settings (see ClaudeBridge).
+        let args: [String] = switch (shell as NSString).lastPathComponent {
+        case "bash": ["--rcfile", ClaudeBridge.dir.appendingPathComponent("bashrc").path, "-i"]
+        case "fish": ["-l", "-C", "function claude; command claude --settings ~/.okiterm/claude-settings.json $argv; end"]
+        default: ["-l"]
+        }
         term.startProcess(
             executable: shell,
-            args: ["-l"],
+            args: args,
             environment: env.map { "\($0.key)=\($0.value)" },
-            execName: "-" + (shell as NSString).lastPathComponent,
+            // A leading "-" in argv0 makes bash a login shell, which skips --rcfile.
+            execName: (args.first == "--rcfile" ? "" : "-") + (shell as NSString).lastPathComponent,
             currentDirectory: directory ?? NSHomeDirectory()
         )
     }

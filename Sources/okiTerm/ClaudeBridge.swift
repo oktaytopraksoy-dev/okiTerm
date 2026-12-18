@@ -45,6 +45,13 @@ enum ClaudeBridge {
             [ -n "$OKITERM_USER_STATUSLINE" ] && sh -c "$OKITERM_USER_STATUSLINE" < "$f"
             exit 0
             """,
+            // bash: started as `bash --rcfile` (non-login, so this file runs), which then loads the
+            // user's login files itself. fish needs no file: it gets the wrapper via `fish -C`.
+            dir.appendingPathComponent("bashrc").path: """
+            [ -f /etc/profile ] && . /etc/profile
+            for f in ~/.bash_profile ~/.bash_login ~/.profile; do [ -f "$f" ] && { . "$f"; break; }; done
+            claude() { command claude --settings "$HOME/.okiterm/claude-settings.json" "$@"; }
+            """,
             hook: """
             #!/bin/sh
             # okiTerm: leave Notification/Stop events for the app to pick up.
