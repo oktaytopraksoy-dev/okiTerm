@@ -27,6 +27,7 @@ Everything goes through files in `~/.okiterm` (rewritten on every launch):
 | `zsh/`, `bashrc` | Shell startup: load your own files, then wrap `claude` to add `--settings`. fish gets the wrapper via `fish -C`. |
 | `keybindings.json` | Your shortcuts (edit in Settings, ⌘,). |
 | `skills/` | Personal skill library for "kütüphaneden ekle". |
+| `libraries.txt` | More skill library folders, one per line (`~` ok, `#` comments). |
 
 Each tab's shell gets `OKITERM_TAB=<id>` so the scripts know which file to write.
 
@@ -37,7 +38,5 @@ Plugin toggles go to `.claude/settings.local.json`. Changes apply in a new Claud
 
 ## Checks
 
-```sh
-cd "$(mktemp -d)" && mkdir -p proj/.git proj/sub && \
-  swiftc -o t <repo>/Sources/okiTerm/{ClaudeBridge,Skills}.swift <repo>/Checks/main.swift && ./t
-```
+`Checks/run.sh` runs the self-checks in a throwaway `$HOME` (nothing on your machine is read or
+changed). `build.sh` runs them before every build.

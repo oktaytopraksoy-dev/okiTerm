@@ -15,12 +15,15 @@ struct Skill: Identifiable, Hashable {
 /// - off: `<project>/.claude/skills-disabled/<name>` (ignored by Claude Code, easy to turn back on)
 /// Claude Code may only pick up changes in a new session (or after /clear).
 enum Skills {
-    /// Where "add skill" looks for skills to copy in.
-    /// ponytail: fixed list; make it a setting once there is a second library to add.
-    static let libraries: [URL] = [
-        ClaudeBridge.dir.appendingPathComponent("skills"),
-        URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Desktop/boilerplate-1/.claude/skills"),
-    ]
+    /// Where "add skill" looks for skills to copy in: ~/.okiterm/skills, plus one folder per line
+    /// of ~/.okiterm/libraries.txt (`~` allowed, `#` comments).
+    static var libraries: [URL] {
+        let extra = (try? String(contentsOf: ClaudeBridge.dir.appendingPathComponent("libraries.txt"), encoding: .utf8)) ?? ""
+        return [ClaudeBridge.dir.appendingPathComponent("skills")] + extra.split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+            .map { $0 == "~" || $0.hasPrefix("~/") ? home.appendingPathComponent(String($0.dropFirst(2))) : URL(fileURLWithPath: $0) }
+    }
 
     static func onDir(_ project: URL) -> URL { project.appendingPathComponent(".claude/skills") }
     static func offDir(_ project: URL) -> URL { project.appendingPathComponent(".claude/skills-disabled") }
@@ -59,7 +62,7 @@ enum Skills {
     // MARK: User-level skills (read-only: some are synced from claude.ai and managed there)
 
     static func user() -> [Skill] {
-        let root = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".claude/skills")
+        let root = home.appendingPathComponent(".claude/skills")
         let synced = root.appendingPathComponent("synced")
         let buckets = (try? FileManager.default.contentsOfDirectory(at: synced, includingPropertiesForKeys: nil)) ?? []
         return (scan(root, enabled: true) + buckets.flatMap { scan($0, enabled: true) })
@@ -76,7 +79,6 @@ enum Skills {
     }
 
     static func plugins(for project: URL) -> [Plugin] {
-        let home = URL(fileURLWithPath: NSHomeDirectory())
         guard let installed = json(home.appendingPathComponent(".claude/plugins/installed_plugins.json"))?["plugins"]
             as? [String: [[String: Any]]] else { return [] }
         let global = json(home.appendingPathComponent(".claude/settings.json"))?["enabledPlugins"] as? [String: Bool] ?? [:]
@@ -172,7 +174,7 @@ private let projectMarkers = [".git", "package.json", "Package.swift", "pyprojec
 func projectRoot(_ path: String) -> URL {
     let fm = FileManager.default
     var url = URL(fileURLWithPath: path)
-    while url.path != "/" && url.path != NSHomeDirectory() {
+    while url.path != "/" && url.path != home.path {
         let names = (try? fm.contentsOfDirectory(atPath: url.path)) ?? []
         if names.contains(where: { projectMarkers.contains($0) || $0.hasSuffix(".xcodeproj") }) { return url }
         url.deleteLastPathComponent()
@@ -193,13 +195,13 @@ struct MarketPlugin: Identifiable, Hashable {
 
 enum Market {
     static func all() -> [MarketPlugin] {
-        let home = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".claude/plugins")
-        guard let data = try? Data(contentsOf: home.appendingPathComponent("known_marketplaces.json")),
+        let plugins = home.appendingPathComponent(".claude/plugins")
+        guard let data = try? Data(contentsOf: plugins.appendingPathComponent("known_marketplaces.json")),
               let known = try? JSONSerialization.jsonObject(with: data) as? [String: [String: Any]]
         else { return [] }
         return known.flatMap { market, info -> [MarketPlugin] in
             let dir = (info["installLocation"] as? String).map { URL(fileURLWithPath: $0) }
-                ?? home.appendingPathComponent("marketplaces/\(market)")
+                ?? plugins.appendingPathComponent("marketplaces/\(market)")
             guard let data = try? Data(contentsOf: dir.appendingPathComponent(".claude-plugin/marketplace.json")),
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let plugins = json["plugins"] as? [[String: Any]]

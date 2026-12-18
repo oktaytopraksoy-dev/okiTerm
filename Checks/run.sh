@@ -1,0 +1,8 @@
+#!/bin/sh
+# Builds and runs Checks/main.swift in a throwaway $HOME.
+set -e
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+swiftc -o "$tmp/checks" "$repo/Sources/okiTerm/ClaudeBridge.swift" "$repo/Sources/okiTerm/Skills.swift" "$repo/Checks/main.swift"
+cd "$tmp" && HOME="$tmp" ./checks

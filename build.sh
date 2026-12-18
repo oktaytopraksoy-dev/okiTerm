@@ -3,6 +3,7 @@
 set -e
 cd "$(dirname "$0")"
 swift build -c release
+Checks/run.sh
 
 # Version = latest git tag (v1.2.0 -> 1.2.0), build number = commit count. Tag a release: git tag v0.2.0
 VERSION=$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')

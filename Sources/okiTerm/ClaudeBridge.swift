@@ -2,6 +2,9 @@ import AppKit
 import Foundation
 import UserNotifications
 
+/// The user's home. Honors $HOME (NSHomeDirectory doesn't), so Checks can run in a fake home.
+let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory())
+
 /// Glue between okiTerm and Claude Code, all through files in ~/.okiterm:
 /// - claude is started with `--settings ~/.okiterm/claude-settings.json`, which adds a status line
 ///   and Notification/Stop hooks for that run only (the user's ~/.claude/settings.json is untouched).
@@ -10,7 +13,7 @@ import UserNotifications
 /// - The hook script saves the event to state/<tab>.event; the app picks it up and notifies.
 /// Each tab's shell gets OKITERM_TAB=<id> so the scripts know which file to write.
 enum ClaudeBridge {
-    static let dir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".okiterm")
+    static let dir = home.appendingPathComponent(".okiterm")
     static let stateDir = dir.appendingPathComponent("state")
     static let settingsPath = dir.appendingPathComponent("claude-settings.json").path
 
@@ -102,7 +105,7 @@ enum ClaudeBridge {
 
     /// The user's own status line command, so okiTerm's wrapper can still run it.
     static var userStatusLine: String? {
-        let url = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".claude/settings.json")
+        let url = home.appendingPathComponent(".claude/settings.json")
         guard let data = try? Data(contentsOf: url),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let line = json["statusLine"] as? [String: Any]
