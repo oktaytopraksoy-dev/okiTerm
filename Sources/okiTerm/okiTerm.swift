@@ -47,6 +47,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated { Tabs.shared.save() }
+    }
+
     /// Clicking a notification jumps to the tab it came from.
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
@@ -129,7 +133,12 @@ final class Tabs: ObservableObject {
     var current: Session? { sessions.first { $0.id == selected } }
 
     private init() {
-        add()
+        // Reopen last run's tabs in their folders (folders that are gone are skipped).
+        let d = UserDefaults.standard
+        for dir in d.stringArray(forKey: "tabDirs") ?? [] where FileManager.default.fileExists(atPath: dir) {
+            add(directory: dir)
+        }
+        if sessions.isEmpty { add() } else { select(index: d.integer(forKey: "tabSelected")) }
         // ponytail: 1s polling of ~/.okiterm/state; switch to file watching if it ever costs anything.
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
             MainActor.assumeIsolated {
@@ -143,11 +152,18 @@ final class Tabs: ObservableObject {
     }
 
     /// New tab opens right after the current one, in the same folder (so project tabs stay together).
-    func add() {
-        let session = Session(directory: current?.directory) { [weak self] in self?.remove($0) }
+    func add(directory: String? = nil) {
+        let session = Session(directory: directory ?? current?.directory) { [weak self] in self?.remove($0) }
         let index = sessions.firstIndex { $0.id == selected }.map { $0 + 1 } ?? sessions.count
         withAnimation(.snappy(duration: 0.2)) { sessions.insert(session, at: index) }
         select(session.id)
+    }
+
+    /// Called on quit; shells are still alive, so each tab's folder is known.
+    func save() {
+        let d = UserDefaults.standard
+        d.set(sessions.compactMap(\.directory), forKey: "tabDirs")
+        d.set(sessions.firstIndex { $0.id == selected } ?? 0, forKey: "tabSelected")
     }
 
     func closeCurrent() {
@@ -451,7 +467,7 @@ struct TabBar: View {
             }
             Text(" [+] ")
                 .foregroundStyle(Ansi.green)
-                .onTapGesture(perform: tabs.add)
+                .onTapGesture { tabs.add() }
                 .help("Yeni sekme (⌘T) · aynı klasörde açılır")
         }
         .font(Ansi.font)
