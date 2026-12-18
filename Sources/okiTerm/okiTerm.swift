@@ -39,6 +39,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
     }
 
+    /// ⌘Q with claude running in any tab asks first.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated {
+            let n = Tabs.shared.sessions.filter(\.claudeRunning).count
+            return n == 0 || Tabs.shared.confirm("\(n) sekmede claude çalışıyor. Çıkılsın mı?") ? .terminateNow : .terminateCancel
+        }
+    }
+
     /// Clicking a notification jumps to the tab it came from.
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
@@ -147,6 +155,7 @@ final class Tabs: ObservableObject {
     }
 
     func close(_ session: Session) {
+        if session.claudeRunning && !confirm("Bu sekmede claude çalışıyor. Kapatılsın mı?") { return }
         remove(session) // first, so the terminate callback finds nothing to remove
         session.term.terminate()
     }
@@ -158,6 +167,16 @@ final class Tabs: ObservableObject {
         try? FileManager.default.removeItem(at: ClaudeBridge.statusURL(session.id))
         if sessions.isEmpty { return NSApp.terminate(nil) }
         if selected == session.id { select(sessions[min(index, sessions.count - 1)].id) }
+    }
+
+    /// Asks before killing a running claude session. True = go ahead.
+    func confirm(_ message: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.informativeText = "Claude oturumu sonlanır, yarım kalan iş kaybolur."
+        alert.addButton(withTitle: "Kapat")
+        alert.addButton(withTitle: "Vazgeç")
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     func select(_ id: Session.ID) {
