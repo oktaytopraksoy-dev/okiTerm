@@ -17,6 +17,22 @@ struct OkiTermApp: App {
             ContentView(tabs: .shared)
                 .frame(minWidth: 700, minHeight: 400)
         }
+        .commands {
+            // Same actions as the shortcuts, for discovery and mouse use. No key equivalents here:
+            // keys are handled (and rebound) by AppDelegate's monitor, a menu copy would go stale.
+            CommandMenu("Eylemler") {
+                ForEach(["sekmeler", "panel", "claude", "görünüm"], id: \.self) { group in
+                    Section(group) {
+                        ForEach(Action.allCases.filter { $0.group == group }, id: \.self) { action in
+                            Button(action.title) {
+                                let term = NSApp.keyWindow?.firstResponder as? LocalProcessTerminalView
+                                _ = AppDelegate.perform(action, term: term)
+                            }
+                        }
+                    }
+                }
+            }
+        }
         Settings { KeyboardSettings() }
     }
 }
@@ -92,7 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     /// Returns false when the action doesn't apply right now, so the key goes on to its usual target.
     @MainActor
-    private static func perform(_ action: Action, term: LocalProcessTerminalView?) -> Bool {
+    static func perform(_ action: Action, term: LocalProcessTerminalView?) -> Bool {
         let tabs = Tabs.shared
         let panel = PanelModel.shared
         if let bytes = action.terminalBytes {
