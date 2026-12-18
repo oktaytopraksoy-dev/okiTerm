@@ -1,5 +1,6 @@
 import GregKit
 import AppKit
+import Carbon
 import SwiftUI
 
 /// Everything a shortcut can do. Raw values are the keys in ~/.okiterm/keybindings.json.
@@ -7,6 +8,7 @@ enum Action: String, CaseIterable, Codable {
     case newTab, closeTab, nextTab, prevTab
     case focusPanel, focusTerminal, togglePanel, toggleEye
     case startClaude, openFolder
+    case fontBigger, fontSmaller, fontReset
     case newline, deleteLine, lineStart, lineEnd
 
     var title: String {
@@ -21,6 +23,9 @@ enum Action: String, CaseIterable, Codable {
         case .toggleEye: "Gözü (greg) aç/kapat"
         case .startClaude: "Claude'u başlat"
         case .openFolder: "Klasör aç"
+        case .fontBigger: "Yazıyı büyüt"
+        case .fontSmaller: "Yazıyı küçült"
+        case .fontReset: "Yazı boyutunu sıfırla"
         case .newline: "Yeni satır (Claude)"
         case .deleteLine: "Satırı sil"
         case .lineStart: "Satır başı"
@@ -33,6 +38,7 @@ enum Action: String, CaseIterable, Codable {
         case .newTab, .closeTab, .nextTab, .prevTab: "sekmeler"
         case .focusPanel, .focusTerminal, .togglePanel, .toggleEye: "panel"
         case .startClaude, .openFolder: "claude"
+        case .fontBigger, .fontSmaller, .fontReset: "görünüm"
         case .newline, .deleteLine, .lineStart, .lineEnd: "düzenleme"
         }
     }
@@ -80,7 +86,22 @@ struct Shortcut: Codable, Hashable {
         if m.contains(.command) { s += "⌘" }
         let names: [UInt16: String] = [36: "⏎", 48: "⇥", 49: "space", 51: "⌫", 53: "esc", 117: "⌦",
                                        123: "←", 124: "→", 125: "↓", 126: "↑"]
-        return s + (names[keyCode] ?? char.uppercased())
+        return s + (names[keyCode] ?? (Self.layoutChar(keyCode) ?? char).uppercased())
+    }
+
+    /// What the key prints on the current keyboard layout (keys match by position, so a US-labeled
+    /// default like "]" is "ü" on Turkish Q).
+    static func layoutChar(_ keyCode: UInt16) -> String? {
+        guard let src = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let ptr = TISGetInputSourceProperty(src, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+        let data = Unmanaged<CFData>.fromOpaque(ptr).takeUnretainedValue()
+        let layout = unsafeBitCast(CFDataGetBytePtr(data), to: UnsafePointer<UCKeyboardLayout>.self)
+        var dead: UInt32 = 0, len = 0
+        var chars = [UniChar](repeating: 0, count: 4)
+        UCKeyTranslate(layout, keyCode, UInt16(kUCKeyActionDisplay), 0, UInt32(LMGetKbdType()),
+                       OptionBits(kUCKeyTranslateNoDeadKeysBit), &dead, 4, &len, &chars)
+        let s = String(utf16CodeUnits: chars, count: len)
+        return s.isEmpty || s.unicodeScalars.allSatisfy { $0.value < 0x20 } ? nil : s
     }
 }
 
@@ -100,6 +121,10 @@ final class Keymap: ObservableObject {
         .toggleEye: Shortcut(14, [.command, .shift], "e"),
         .startClaude: Shortcut(40, [.command, .shift], "k"),
         .openFolder: Shortcut(31, [.command, .shift], "o"),
+        // Turkish Q: "-" shrinks, the "*" key next to it grows (US: "=" and "-").
+        .fontBigger: Shortcut(27, .command, "*"),
+        .fontSmaller: Shortcut(24, .command, "-"),
+        .fontReset: Shortcut(29, .command, "0"),
         .newline: Shortcut(36, .shift, "\r"),
         .deleteLine: Shortcut(51, .command, ""),
         .lineStart: Shortcut(123, .command, ""),
@@ -171,7 +196,7 @@ final class Keymap: ObservableObject {
 
 struct KeyboardSettings: View {
     @ObservedObject private var keymap = Keymap.shared
-    private let groups = ["sekmeler", "panel", "claude", "düzenleme"]
+    private let groups = ["sekmeler", "panel", "claude", "görünüm", "düzenleme"]
 
     var body: some View {
         ScrollView {

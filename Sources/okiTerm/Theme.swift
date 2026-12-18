@@ -3,7 +3,19 @@ import SwiftTerm
 
 /// okiTerm's look: black background, white text, vivid ANSI colors.
 enum Theme {
-    static let font = NSFont.monospacedSystemFont(ofSize: 15, weight: .regular)
+    static let font = NSFont.monospacedSystemFont(ofSize: 15, weight: .regular) // side panel, tab bar
+
+    /// Terminal text size, changed with ⌘+ / ⌘- / ⌘0 and kept across launches.
+    static var termFont: NSFont {
+        let size = UserDefaults.standard.double(forKey: "fontSize")
+        return .monospacedSystemFont(ofSize: size > 0 ? size : font.pointSize, weight: .regular)
+    }
+
+    static func zoom(_ delta: CGFloat?, terms: [TerminalView]) {
+        let size = delta.map { (termFont.pointSize + $0).clamped(9, 36) } ?? font.pointSize
+        UserDefaults.standard.set(Double(size), forKey: "fontSize")
+        for t in terms { t.font = termFont }
+    }
 
     /// The 16 ANSI colors: normal 0-7, then bright 8-15.
     static let palette: [UInt32] = [
@@ -12,7 +24,7 @@ enum Theme {
     ]
 
     static func apply(to term: TerminalView) {
-        term.font = font
+        term.font = termFont
         term.nativeBackgroundColor = .black
         term.nativeForegroundColor = .white
         term.caretColor = NSColor(hex: 0x3DA9FF)

@@ -113,6 +113,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             d.set(!(d.object(forKey: key) as? Bool ?? true), forKey: key)
         case .startClaude: tabs.current?.startClaude(model: UserDefaults.standard.string(forKey: "model") ?? "opus")
         case .openFolder: tabs.current?.openFolder()
+        case .fontBigger: Theme.zoom(1, terms: tabs.sessions.map(\.term))
+        case .fontSmaller: Theme.zoom(-1, terms: tabs.sessions.map(\.term))
+        case .fontReset: Theme.zoom(nil, terms: tabs.sessions.map(\.term))
         default: return false
         }
         return true
