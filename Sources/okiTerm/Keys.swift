@@ -13,33 +13,36 @@ enum Action: String, CaseIterable, Codable {
     case newline, deleteLine, lineStart, lineEnd
     case settings
 
-    static let groups = ["sekmeler", "panel", "claude", "görünüm", "düzenleme"]
+    static let groups = ["sekmeler", "panel", "claude", "görünüm", "düzenleme"] // ids; groupTitle shows them
+    static func groupTitle(_ g: String) -> String {
+        Lang.en ? (["sekmeler": "tabs", "görünüm": "view", "düzenleme": "editing"][g] ?? g) : g
+    }
     /// Settings rows, in on-screen order (arrow keys walk this list).
     static let ordered = groups.flatMap { g in allCases.filter { $0.group == g } }
 
     var title: String {
         switch self {
-        case .newTab: "Yeni sekme"
-        case .closeTab: "Sekmeyi kapat"
-        case .nextTab: "Sonraki sekme"
-        case .prevTab: "Önceki sekme"
-        case .focusPanel: "Panele geç"
-        case .focusTerminal: "Terminale dön"
-        case .togglePanel: "Paneli aç/kapat"
-        case .toggleEye: "Gözü (greg) aç/kapat"
-        case .toggleTodo: "Todo çekmecesi (aç/geç)"
-        case .settings: "Ayarlar (aç/kapat)"
-        case .startClaude: "Claude'u başlat"
-        case .openFolder: "Klasör aç"
-        case .fontBigger: "Yazıyı büyüt"
-        case .fontSmaller: "Yazıyı küçült"
-        case .fontReset: "Yazı boyutunu sıfırla"
-        case .find: "Terminalde ara"
-        case .clearScreen: "Ekranı temizle"
-        case .newline: "Yeni satır (Claude)"
-        case .deleteLine: "Satırı sil"
-        case .lineStart: "Satır başı"
-        case .lineEnd: "Satır sonu"
+        case .newTab: L("Yeni sekme", "New tab")
+        case .closeTab: L("Sekmeyi kapat", "Close tab")
+        case .nextTab: L("Sonraki sekme", "Next tab")
+        case .prevTab: L("Önceki sekme", "Previous tab")
+        case .focusPanel: L("Panele geç", "Focus panel")
+        case .focusTerminal: L("Terminale dön", "Back to terminal")
+        case .togglePanel: L("Paneli aç/kapat", "Show/hide panel")
+        case .toggleEye: L("Gözü (greg) aç/kapat", "Show/hide the eye (greg)")
+        case .toggleTodo: L("Todo çekmecesi (aç/geç)", "Todo drawer (open/focus)")
+        case .settings: L("Ayarlar (aç/kapat)", "Settings (open/close)")
+        case .startClaude: L("Claude'u başlat", "Start Claude")
+        case .openFolder: L("Klasör aç", "Open folder")
+        case .fontBigger: L("Yazıyı büyüt", "Bigger text")
+        case .fontSmaller: L("Yazıyı küçült", "Smaller text")
+        case .fontReset: L("Yazı boyutunu sıfırla", "Reset text size")
+        case .find: L("Terminalde ara", "Find in terminal")
+        case .clearScreen: L("Ekranı temizle", "Clear screen")
+        case .newline: L("Yeni satır (Claude)", "New line (Claude)")
+        case .deleteLine: L("Satırı sil", "Delete line")
+        case .lineStart: L("Satır başı", "Line start")
+        case .lineEnd: L("Satır sonu", "Line end")
         }
     }
 
@@ -176,15 +179,15 @@ final class Keymap: ObservableObject {
         case (53, true): note = nil
         case (51, true):
             bindings[action] = nil
-            note = "\(action.title): kısayol kaldırıldı"
+            note = L("\(action.title): kısayol kaldırıldı", "\(action.title): shortcut removed")
             save()
         case (_, true):
-            note = "En az bir değiştirici tuş gerekli (⌘ ⌥ ⌃ ⇧)"
+            note = L("En az bir değiştirici tuş gerekli (⌘ ⌥ ⌃ ⇧)", "Needs at least one modifier key (⌘ ⌥ ⌃ ⇧)")
         default:
             let shortcut = Shortcut(event: event)
             if let taken = bindings.first(where: { $0.value == shortcut && $0.key != action })?.key {
                 bindings[taken] = nil
-                note = "\(shortcut.display) \"\(taken.title)\" eyleminden alındı"
+                note = L("\(shortcut.display) \"\(taken.title)\" eyleminden alındı", "\(shortcut.display) taken from \"\(taken.title)\"")
             } else {
                 note = nil
             }
@@ -203,7 +206,7 @@ final class Keymap: ObservableObject {
         case 36, 49: recording = list[i]
         case 51, 117:
             bindings[list[i]] = nil
-            note = "\(list[i].title): kısayol kaldırıldı"
+            note = L("\(list[i].title): kısayol kaldırıldı", "\(list[i].title): shortcut removed")
             save()
         default: break
         }
@@ -211,7 +214,7 @@ final class Keymap: ObservableObject {
 
     func reset() {
         bindings = Self.defaults
-        note = "Varsayılanlara dönüldü"
+        note = L("Varsayılanlara dönüldü", "Back to defaults")
         save()
     }
 
@@ -228,20 +231,21 @@ final class Keymap: ObservableObject {
 struct KeyboardSettings: View {
     @ObservedObject private var keymap = Keymap.shared
     @AppStorage("theme") private var theme = "" // redraw on theme change (Ansi colors are computed)
+    @AppStorage(Lang.key) private var language = "" // and on language change
     var body: some View {
         ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 0) {
-                    Text("ayarlar").foregroundStyle(Ansi.cyan).bold()
+                    Text(L("ayarlar", "settings")).foregroundStyle(Ansi.cyan).bold()
                     Spacer()
                     Text("[ esc ✕ ]").foregroundStyle(Ansi.dim)
                         .onTapGesture { Tabs.shared.showSettings = false }
                 }
-                Text("# ↑↓ seç · ⏎ değiştir · ⌫ kaldır · esc kapat").foregroundStyle(Ansi.dim)
+                Text(L("# ↑↓ seç · ⏎ değiştir · ⌫ kaldır · esc kapat", "# ↑↓ select · ⏎ change · ⌫ remove · esc close")).foregroundStyle(Ansi.dim)
                 ForEach(Action.groups, id: \.self) { group in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(group).foregroundStyle(Ansi.yellow)
+                        Text(Action.groupTitle(group)).foregroundStyle(Ansi.yellow)
                         ForEach(Action.allCases.filter { $0.group == group }, id: \.self) { action in
                             BindingRow(action: action)
                         }
@@ -250,12 +254,12 @@ struct KeyboardSettings: View {
                 EyeColorRow()
                 HStack(spacing: 0) {
                     Text("⌘1…⌘9").foregroundStyle(Ansi.cyan)
-                    Text("  sekmeye git (sabit)").foregroundStyle(Ansi.dim)
+                    Text(L("  sekmeye git (sabit)", "  go to tab (fixed)")).foregroundStyle(Ansi.dim)
                 }
                 if let note = keymap.note { Text(note).foregroundStyle(Ansi.yellow) }
                 HStack(spacing: 16) {
-                    Text("[ varsayılana dön ]").foregroundStyle(Ansi.red).onTapGesture { keymap.reset() }
-                    Text("[ json'u aç ]").foregroundStyle(Ansi.cyan).onTapGesture {
+                    Text(L("[ varsayılana dön ]", "[ reset to defaults ]")).foregroundStyle(Ansi.red).onTapGesture { keymap.reset() }
+                    Text(L("[ json'u aç ]", "[ open json ]")).foregroundStyle(Ansi.cyan).onTapGesture {
                         NSWorkspace.shared.open(Keymap.url)
                     }
                 }
@@ -281,15 +285,25 @@ struct KeyboardSettings: View {
 /// Göz rengi: click cycles through greg's presets.
 private struct EyeColorRow: View {
     @AppStorage("theme") private var theme = ""
+    @AppStorage(Lang.key) private var language = ""
     @AppStorage("eyeColor") private var eyeColor = 1
     @AppStorage("hideEyeInClaude") private var hideEyeInClaude = true
     @AppStorage(SmoothCaret.key) private var smoothCursor = true
     @AppStorage(SmoothCaret.trailKey) private var cursorTrail = true
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("tema").foregroundStyle(Ansi.yellow)
+            Text(L("dil", "language")).foregroundStyle(Ansi.yellow)
             HStack(spacing: 0) {
-                Text("renk şeması").foregroundStyle(Ansi.white)
+                Text(L("arayüz dili", "interface language")).foregroundStyle(Ansi.white)
+                Spacer()
+                Text(Lang.en ? "[ English ▸ ]" : "[ Türkçe ▸ ]").foregroundStyle(Ansi.cyan)
+            }
+            .padding(.horizontal, 4)
+            .contentShape(Rectangle())
+            .onTapGesture { language = Lang.en ? "tr" : "en" }
+            Text(L("tema", "theme")).foregroundStyle(Ansi.yellow).padding(.top, 10)
+            HStack(spacing: 0) {
+                Text(L("renk şeması", "color scheme")).foregroundStyle(Ansi.white)
                 Spacer()
                 Text("[ \(Theme.current.name) ▸ ]").foregroundStyle(Ansi.cyan)
             }
@@ -300,9 +314,9 @@ private struct EyeColorRow: View {
                 let next = names[((names.firstIndex(of: Theme.current.name) ?? 0) + 1) % names.count]
                 Theme.select(next, terms: Tabs.shared.sessions.map(\.term))
             }
-            Text("göz").foregroundStyle(Ansi.yellow).padding(.top, 10)
+            Text(L("göz", "eye")).foregroundStyle(Ansi.yellow).padding(.top, 10)
             HStack(spacing: 0) {
-                Text("renk").foregroundStyle(Ansi.white)
+                Text(L("renk", "color")).foregroundStyle(Ansi.white)
                 Spacer()
                 Text("[ \(Greg.colors[eyeColor.clamped(0, Greg.colors.count - 1)].name) ▸ ]").foregroundStyle(Ansi.cyan)
             }
@@ -310,16 +324,16 @@ private struct EyeColorRow: View {
             .contentShape(Rectangle())
             .onTapGesture { eyeColor = (eyeColor + 1) % Greg.colors.count }
             HStack(spacing: 0) {
-                Text("claude açılınca gözü kapat").foregroundStyle(Ansi.white)
+                Text(L("claude açılınca gözü kapat", "hide the eye while claude runs")).foregroundStyle(Ansi.white)
                 Spacer()
                 Text(hideEyeInClaude ? "[✓]" : "[ ]").foregroundStyle(hideEyeInClaude ? Ansi.green : Ansi.dim)
             }
             .padding(.horizontal, 4)
             .contentShape(Rectangle())
             .onTapGesture { hideEyeInClaude.toggle() }
-            Text("imleç").foregroundStyle(Ansi.yellow).padding(.top, 10)
+            Text(L("imleç", "cursor")).foregroundStyle(Ansi.yellow).padding(.top, 10)
             HStack(spacing: 0) {
-                Text("kayarak geçsin").foregroundStyle(Ansi.white)
+                Text(L("kayarak geçsin", "smooth movement")).foregroundStyle(Ansi.white)
                 Spacer()
                 Text(smoothCursor ? "[✓]" : "[ ]").foregroundStyle(smoothCursor ? Ansi.green : Ansi.dim)
             }
@@ -327,7 +341,7 @@ private struct EyeColorRow: View {
             .contentShape(Rectangle())
             .onTapGesture { smoothCursor.toggle() }
             HStack(spacing: 0) {
-                Text("arkasında iz bıraksın").foregroundStyle(Ansi.white)
+                Text(L("arkasında iz bıraksın", "leave a trail")).foregroundStyle(Ansi.white)
                 Spacer()
                 Text(cursorTrail ? "[✓]" : "[ ]").foregroundStyle(cursorTrail ? Ansi.green : Ansi.dim)
             }
@@ -341,6 +355,7 @@ private struct EyeColorRow: View {
 private struct BindingRow: View {
     let action: Action
     @AppStorage("theme") private var theme = ""
+    @AppStorage(Lang.key) private var language = ""
     @ObservedObject private var keymap = Keymap.shared
     @State private var hover = false
 
@@ -352,7 +367,7 @@ private struct BindingRow: View {
             Text(action.title).foregroundStyle(Ansi.white)
             Spacer()
             if recording {
-                Text("[ tuşa bas… ]").foregroundStyle(Color.black).background(Ansi.cyan)
+                Text(L("[ tuşa bas… ]", "[ press keys… ]")).foregroundStyle(Color.black).background(Ansi.cyan)
             } else if let s = keymap.bindings[action] {
                 Text("[ \(s.display) ]").foregroundStyle(Ansi.cyan)
             } else {

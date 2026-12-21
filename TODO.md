@@ -27,7 +27,8 @@ Kodda bilerek ertelenenler `ponytail:` yorumlarında (`/ponytail-debt` ile liste
 - [ ] Developer ID imzası + notarization — başkasına dağıtmak için gerekli; Apple Developer hesabı ister (şu an ad-hoc imza)
 - [ ] Elle test: kapatma/⌘Q onayı, sekme geri yükleme, ⌘+/⌘-/⌘0, ⌘F, ⌘K, Eylemler menüsü, sekme başına model
 - [ ] fish entegrasyonu test edilmedi (makinede fish yok)
-- [ ] UI metinleri Türkçe sabit — başka dil gerekirse `Localizable.strings` (şimdilik gerek yok)
+- [x] UI İngilizce/Türkçe: `L("tr", "en")` (`Lang.swift`), ayarlar > dil; varsayılan macOS dili
+- [ ] Elle test: ayarlar > dil → English; panel, ayarlar, todo, ⌘F, menü çubuğu (Eylemler/Actions), %85 uyarısı ve bildirimler İngilizce mi; handoff/switch script mesajları bir sonraki açılışta
 - [ ] Elle test: model listesi (TUI) — tıklama terminalin üstünde çalışıyor mu; dışarı tıklayınca kapanmıyor (sadece chip / esc)
 - [ ] Elle test: kayan imleç geri geldi (yazarken süzülüyor), iz artık yarım hücre kaymıyor (`SmoothCaret.swift`)
 

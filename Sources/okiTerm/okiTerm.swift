@@ -10,12 +10,14 @@ let efforts = ["low", "medium", "high", "xhigh", "max"]
 @main
 struct OkiTermApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+    @AppStorage(Lang.key) private var language = "" // menus follow the language
 
     var body: some Scene {
         // Single window; tabs live inside it (our own tab bar, not macOS window tabs).
         Window("okiTerm", id: "main") {
             ContentView(tabs: .shared)
                 .frame(minWidth: 700, minHeight: 400)
+                .environment(\.locale, Lang.locale) // relative times ("in 3 hours") follow the UI language
         }
         // No title bar/toolbar: the tab bar is the top of the window, drawn like the rest (TUI text).
         .windowStyle(.hiddenTitleBar)
@@ -23,14 +25,14 @@ struct OkiTermApp: App {
             // Settings is a modal inside the main window, not a separate window. Its key (⌘, by
             // default, rebindable) is handled by the monitor, like every other shortcut.
             CommandGroup(replacing: .appSettings) {
-                Button("Ayarlar…") { Tabs.shared.showSettings.toggle() }
+                Button(L("Ayarlar…", "Settings…")) { Tabs.shared.showSettings.toggle() }
                     .keyboardShortcut(",") // by character, for layouts where "," is not keyCode 43 (Turkish Q); the monitor eats keyCode 43 first
             }
             // Same actions as the shortcuts, for discovery and mouse use. No key equivalents here:
             // keys are handled (and rebound) by AppDelegate's monitor, a menu copy would go stale.
-            CommandMenu("Eylemler") {
+            CommandMenu(L("Eylemler", "Actions")) {
                 ForEach(Action.groups.filter { $0 != "düzenleme" }, id: \.self) { group in
-                    Section(group) {
+                    Section(Action.groupTitle(group)) {
                         ForEach(Action.allCases.filter { $0.group == group }, id: \.self) { action in
                             Button(action.title) {
                                 let term = NSApp.keyWindow?.firstResponder as? LocalProcessTerminalView
@@ -66,7 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         MainActor.assumeIsolated {
             let n = Tabs.shared.sessions.filter(\.claudeRunning).count
-            return n == 0 || Tabs.shared.confirm("\(n) sekmede claude çalışıyor. Çıkılsın mı?") ? .terminateNow : .terminateCancel
+            return n == 0 || Tabs.shared.confirm(L("\(n) sekmede claude çalışıyor. Çıkılsın mı?", "Claude is running in \(n) tab(s). Quit?")) ? .terminateNow : .terminateCancel
         }
     }
 
@@ -310,12 +312,12 @@ final class Tabs: ObservableObject {
         DispatchQueue.main.async { [self] in // not inside the timer callback
             let other = otherAccount
             let alert = NSAlert()
-            alert.messageText = "Claude kullanımı %\(Int(near.percent))"
-            alert.informativeText = (other.map { "Oturum tüm bağlamıyla \($0.email) hesabında sürdürülebilir, " } ?? "")
-                + "ya da özetlenip yeni sekmede Codex'e aktarılabilir."
-            if let other { alert.addButton(withTitle: "\(other.email) ile devam et") }
-            alert.addButton(withTitle: "Codex'e geç")
-            alert.addButton(withTitle: "Sonra")
+            alert.messageText = L("Claude kullanımı %\(Int(near.percent))", "Claude usage \(Int(near.percent))%")
+            alert.informativeText = (other.map { L("Oturum tüm bağlamıyla \($0.email) hesabında sürdürülebilir, ", "The session can continue with its full context on \($0.email), ") } ?? "")
+                + L("ya da özetlenip yeni sekmede Codex'e aktarılabilir.", "or be summarized and handed to Codex in a new tab.")
+            if let other { alert.addButton(withTitle: L("\(other.email) ile devam et", "Continue on \(other.email)")) }
+            alert.addButton(withTitle: L("Codex'e geç", "Switch to Codex"))
+            alert.addButton(withTitle: L("Sonra", "Later"))
             let picked = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
             switch (other != nil, picked) {
             case (true, 0): continueOnOtherAccount()
@@ -337,7 +339,7 @@ final class Tabs: ObservableObject {
     }
 
     func close(_ session: Session) {
-        if session.claudeRunning && !confirm("Bu sekmede claude çalışıyor. Kapatılsın mı?") { return }
+        if session.claudeRunning && !confirm(L("Bu sekmede claude çalışıyor. Kapatılsın mı?", "Claude is running in this tab. Close it?")) { return }
         remove(session) // first, so the terminate callback finds nothing to remove
         session.term.terminate()
     }
@@ -353,7 +355,7 @@ final class Tabs: ObservableObject {
 
     /// Asks before killing a running claude session. True = go ahead.
     func confirm(_ message: String) -> Bool {
-        termConfirm(message, detail: "Claude oturumu sonlanır, yarım kalan iş kaybolur.", ok: "Kapat")
+        termConfirm(message, detail: L("Claude oturumu sonlanır, yarım kalan iş kaybolur.", "The Claude session ends and unfinished work is lost."), ok: L("Kapat", "Close"))
     }
 
     func select(_ id: Session.ID) {
@@ -505,7 +507,7 @@ final class Session: ObservableObject, Identifiable {
         let waiting = event.hookEventName == "Notification"
         ClaudeBridge.notify(
             tab: id,
-            title: waiting ? "Claude seni bekliyor" : "Claude bitirdi",
+            title: waiting ? L("Claude seni bekliyor", "Claude is waiting for you") : L("Claude bitirdi", "Claude finished"),
             body: "\(title)" + (waiting ? " — \(event.message ?? "")" : "")
         )
     }
@@ -543,6 +545,7 @@ struct ContentView: View {
     @AppStorage("eyeColor") private var eyeColor = 1
     @AppStorage("hideEyeInClaude") private var hideEyeInClaude = true
     @ObservedObject private var panel = PanelModel.shared
+    @AppStorage(Lang.key) private var language = ""
 
     var body: some View {
         HStack(spacing: 0) {
@@ -621,6 +624,7 @@ struct TabBar: View {
     @ObservedObject var tabs: Tabs
     @Binding var showPanel: Bool
     @ObservedObject private var panel = PanelModel.shared
+    @AppStorage(Lang.key) private var language = ""
 
     /// Neighbouring tabs in the same project form one run; runs of 2+ are drawn as a group.
     fileprivate struct Run: Identifiable {
@@ -651,18 +655,18 @@ struct TabBar: View {
                 .padding(.horizontal, 4)
                 .animation(.snappy(duration: 0.2), value: runs.map(\.items.count))
             }
-            BarButton("+", Ansi.green, help: "Yeni sekme · aynı klasörde açılır", .newTab) { tabs.add() }
+            BarButton("+", Ansi.green, help: L("Yeni sekme · aynı klasörde açılır", "New tab · opens in the same folder"), .newTab) { tabs.add() }
                 .padding(.leading, 4)
             Spacer(minLength: 8) // empty bar space drags the window (no title bar)
             if let session = tabs.current { FolderLabel(session: session) }
             Spacer(minLength: 8)
             // Shows and sets the current tab's model (each tab keeps its own).
             ModelPicker(tabs: tabs)
-            BarButton("klasör", Ansi.text, help: "Klasör aç (claude içindeyken yeni sekmede)", .openFolder) { tabs.openFolder() }
-            BarButton("claude", Ansi.magenta, help: "Claude'u başlat (çalışıyorsa yeni sekmede)", .startClaude) { tabs.startClaude() }
-            BarButton("todo", panel.showTodo ? Ansi.red : Ansi.dim, help: "Todo çekmecesi", .toggleTodo) { panel.toggleTodo() }
-            BarButton("panel", showPanel ? Ansi.cyan : Ansi.dim, help: "Sağ panel", .togglePanel) { showPanel.toggle() }
-            BarButton("⚙", Ansi.text, help: "Ayarlar", .settings) { tabs.showSettings.toggle() }
+            BarButton(L("klasör", "folder"), Ansi.text, help: L("Klasör aç (claude içindeyken yeni sekmede)", "Open folder (in a new tab while claude runs)"), .openFolder) { tabs.openFolder() }
+            BarButton("claude", Ansi.magenta, help: L("Claude'u başlat (çalışıyorsa yeni sekmede)", "Start Claude (in a new tab if one is running)"), .startClaude) { tabs.startClaude() }
+            BarButton("todo", panel.showTodo ? Ansi.red : Ansi.dim, help: L("Todo çekmecesi", "Todo drawer"), .toggleTodo) { panel.toggleTodo() }
+            BarButton("panel", showPanel ? Ansi.cyan : Ansi.dim, help: L("Sağ panel", "Side panel"), .togglePanel) { showPanel.toggle() }
+            BarButton("⚙", Ansi.text, help: L("Ayarlar", "Settings"), .settings) { tabs.showSettings.toggle() }
                 .padding(.trailing, 6)
         }
         .font(Ansi.font)
@@ -703,7 +707,7 @@ private struct ModelPicker: View {
             .padding(.leading, 4)
             .contentShape(Rectangle())
             .onTapGesture { open.toggle() }
-            .help("Model ve effort (bu sekme)")
+            .help(L("Model ve effort (bu sekme)", "Model and effort (this tab)"))
             .overlay(alignment: .topLeading) {
                 if open {
                     VStack(alignment: .leading, spacing: 0) {

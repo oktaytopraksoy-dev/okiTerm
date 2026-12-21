@@ -87,13 +87,11 @@ enum ClaudeBridge {
             # The session lives under the account it ran on; the default account runs without CLAUDE_CONFIG_DIR.
             [ -n "$2" ] && [ "$2" != "$HOME/.claude" ] && export CLAUDE_CONFIG_DIR="$2"
             out="$HOME/.okiterm/handoff-$1.md"
-            echo "okiTerm: Claude oturumu özetleniyor, Codex'e aktarılacak…"
-            command claude -p --resume "$1" --fork-session "Claude kullanım limiti doluyor; bu iş OpenAI Codex'te devam edecek. \\
-            Codex için devir notu yaz: amaç, yapılanlar (değişen dosyalar), şu anki durum, açık sorunlar/kararlar, \\
-            sıradaki somut adımlar. Sadece markdown, giriş cümlesi yok, araç kullanma." > "$out" && [ -s "$out" ] \\
-              || { echo "özet alınamadı, Codex boş başlıyor"; exec codex; }
-            echo "özet: $out"
-            exec codex "Bu iş Claude Code'da başladı, aşağıdaki devir notuyla aynı şekilde devam et. Önce durumu doğrula, sonra sıradaki adımla devam et.
+            echo "okiTerm: \(L("Claude oturumu özetleniyor, Codex'e aktarılacak…", "summarizing the Claude session for Codex…"))"
+            command claude -p --resume "$1" --fork-session "\(L("Claude kullanım limiti doluyor; bu iş OpenAI Codex'te devam edecek. Codex için devir notu yaz: amaç, yapılanlar (değişen dosyalar), şu anki durum, açık sorunlar/kararlar, sıradaki somut adımlar. Sadece markdown, giriş cümlesi yok, araç kullanma.", "The Claude usage limit is nearly reached; this work continues in OpenAI Codex. Write a handoff note for Codex: goal, what was done (changed files), current state, open issues/decisions, concrete next steps. Markdown only, no intro sentence, do not use tools."))" > "$out" && [ -s "$out" ] \\
+              || { echo "\(L("özet alınamadı, Codex boş başlıyor", "no summary, starting Codex empty"))"; exec codex; }
+            echo "\(L("özet", "summary")): $out"
+            exec codex "\(L("Bu iş Claude Code'da başladı, aşağıdaki devir notuyla aynı şekilde devam et. Önce durumu doğrula, sonra sıradaki adımla devam et.", "This work started in Claude Code; continue it the same way using the handoff note below. Verify the state first, then go on with the next step."))
 
             $(cat "$out")"
             """,
@@ -103,11 +101,11 @@ enum ClaudeBridge {
             # okiTerm: usage: switch.sh <transcript.jsonl> <target config dir>
             src="$1"; to="$2"
             id=$(basename "$src" .jsonl); dest="$to/projects/$(basename "$(dirname "$src")")"
-            mkdir -p "$dest" && cp "$src" "$dest/" || { echo "oturum kopyalanamadı"; exit 1; }
+            mkdir -p "$dest" && cp "$src" "$dest/" || { echo "\(L("oturum kopyalanamadı", "could not copy the session"))"; exit 1; }
             [ -d "${src%.jsonl}" ] && cp -R "${src%.jsonl}" "$dest/"
             # The default account must run without CLAUDE_CONFIG_DIR (its login is stored under that).
             if [ "$to" = "$HOME/.claude" ]; then unset CLAUDE_CONFIG_DIR; else export CLAUDE_CONFIG_DIR="$to"; fi
-            echo "okiTerm: oturum diğer hesapta sürüyor ($to)"
+            echo "okiTerm: \(L("oturum diğer hesapta sürüyor", "session continues on the other account")) ($to)"
             exec claude --settings "$HOME/.okiterm/claude-settings.json" --resume "$id"
             """,
             hook: """

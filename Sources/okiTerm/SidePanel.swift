@@ -171,7 +171,7 @@ final class PanelModel: ObservableObject {
     }
 
     private func trash(_ skill: Skill) {
-        if termConfirm("\(skill.name) çöp kutusuna taşınsın mı?", detail: skill.url.path, ok: "Çöpe taşı") {
+        if termConfirm(L("\(skill.name) çöp kutusuna taşınsın mı?", "Move \(skill.name) to the Trash?"), detail: skill.url.path, ok: L("Çöpe taşı", "Move to Trash")) {
             run { try Skills.trash(skill) }
         }
     }
@@ -179,26 +179,26 @@ final class PanelModel: ObservableObject {
     /// Hands off to Claude: types a skill-creator request into claude's input, without sending it.
     private func createSkill() {
         guard let session, session.claudeRunning else {
-            note = ("önce bu sekmede claude'u başlat", false)
+            note = (L("önce bu sekmede claude'u başlat", "start claude in this tab first"), false)
             return
         }
         unfocus()
-        session.send("\u{15}skill-creator skill'ini kullanarak bu projeye yeni bir skill oluştur: ")
+        session.send("\u{15}" + L("skill-creator skill'ini kullanarak bu projeye yeni bir skill oluştur: ", "Use the skill-creator skill to create a new skill for this project: "))
     }
 
     private func install(_ plugin: MarketPlugin) {
         guard let project, installing == nil else { return }
-        if installed.contains(plugin.id) { note = ("\(plugin.name) zaten kurulu", true); return }
-        guard termConfirm("\(plugin.name) bu projeye kurulsun mu?",
-                          detail: "\(plugin.id)\n\(project.path)\n\nPlugin'ler bilgisayarında kod çalıştırabilir; güvendiğin kaynaklardan kur.",
-                          ok: "Kur") else { return }
+        if installed.contains(plugin.id) { note = (L("\(plugin.name) zaten kurulu", "\(plugin.name) is already installed"), true); return }
+        guard termConfirm(L("\(plugin.name) bu projeye kurulsun mu?", "Install \(plugin.name) in this project?"),
+                          detail: "\(plugin.id)\n\(project.path)\n\n" + L("Plugin'ler bilgisayarında kod çalıştırabilir; güvendiğin kaynaklardan kur.", "Plugins can run code on your computer; install only from sources you trust."),
+                          ok: L("Kur", "Install")) else { return }
         installing = plugin.id
         note = nil
         Market.install(plugin, project: project) { ok, output in
             MainActor.assumeIsolated {
                 let model = PanelModel.shared
                 model.installing = nil
-                model.note = ok ? ("✓ \(plugin.name) kuruldu · yeni oturumda aktif", true) : (output, false)
+                model.note = ok ? (L("✓ \(plugin.name) kuruldu · yeni oturumda aktif", "✓ \(plugin.name) installed · active in a new session"), true) : (output, false)
                 model.reload()
             }
         }
@@ -307,13 +307,14 @@ struct SidePanel: View {
     @ObservedObject var tabs: Tabs
     @ObservedObject var session: Session
     @ObservedObject private var model = PanelModel.shared
+    @AppStorage(Lang.key) private var language = ""
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if model.focused && model.area == .panel {
-                        Text("↑↓ gez · ⏎ seç · ⌫ sil · / ara · esc çık")
+                        Text(L("↑↓ gez · ⏎ seç · ⌫ sil · / ara · esc çık", "↑↓ move · ⏎ select · ⌫ delete · / find · esc exit"))
                             .foregroundStyle(Color.black).padding(.horizontal, 4).background(Ansi.cyan)
                     }
                     usage
@@ -348,29 +349,29 @@ struct SidePanel: View {
     // MARK: Usage (account-wide)
 
     private var usage: some View {
-        Box("kullanım", color: Ansi.cyan) {
+        Box(L("kullanım", "usage"), color: Ansi.cyan) {
             let s = tabs.account
             let active = ClaudeBridge.configDir(of: s?.transcriptPath)
-            KeyValue("hesap", ClaudeBridge.email(configDir: active) ?? "giriş yok", Ansi.green)
-            if s?.fiveHour == nil && s?.week == nil { Comment("ilk yanıttan sonra görünür") }
-            if let five = s?.fiveHour { Gauge(label: "5s", percent: five, resetsAt: s?.fiveHourReset) }
-            if let week = s?.week { Gauge(label: "7g", percent: week, resetsAt: s?.weekReset) }
+            KeyValue(L("hesap", "account"), ClaudeBridge.email(configDir: active) ?? L("giriş yok", "not logged in"), Ansi.green)
+            if s?.fiveHour == nil && s?.week == nil { Comment(L("ilk yanıttan sonra görünür", "shows after the first reply")) }
+            if let five = s?.fiveHour { Gauge(label: L("5s", "5h"), percent: five, resetsAt: s?.fiveHourReset) }
+            if let week = s?.week { Gauge(label: L("7g", "7d"), percent: week, resetsAt: s?.weekReset) }
             let other = tabs.otherAccount
             if s?.nearLimit != nil { // the alert asks once; these stay for "Sonra"
                 if let other {
-                    Text("limit yakın → \(other.email) ile devam ↗").foregroundStyle(Ansi.yellow).lineLimit(1)
+                    Text(L("limit yakın → \(other.email) ile devam ↗", "near limit → continue on \(other.email) ↗")).foregroundStyle(Ansi.yellow).lineLimit(1)
                         .contentShape(Rectangle())
                         .onTapGesture { tabs.continueOnOtherAccount() }
                 }
-                Text("limit yakın → Codex'e aktar ↗").foregroundStyle(Ansi.yellow)
+                Text(L("limit yakın → Codex'e aktar ↗", "near limit → hand off to Codex ↗")).foregroundStyle(Ansi.yellow)
                     .contentShape(Rectangle())
                     .onTapGesture { tabs.startCodex() }
             }
             let otherDir = active == ClaudeBridge.mainConfigDir ? ClaudeBridge.secondConfigDir : ClaudeBridge.mainConfigDir
             if let email = ClaudeBridge.email(configDir: otherDir) {
-                Comment("diğer: \(email)")
+                Comment(L("diğer: \(email)", "other: \(email)"))
             } else if otherDir == ClaudeBridge.secondConfigDir {
-                Text("diğer hesap: giriş yap ↗").foregroundStyle(Ansi.dim)
+                Text(L("diğer hesap: giriş yap ↗", "other account: log in ↗")).foregroundStyle(Ansi.dim)
                     .contentShape(Rectangle())
                     .onTapGesture { tabs.loginSecondAccount() }
             }
@@ -380,7 +381,7 @@ struct SidePanel: View {
     // MARK: This tab's session
 
     private var sessionSummary: some View {
-        Box("oturum", color: Ansi.magenta) {
+        Box(L("oturum", "session"), color: Ansi.magenta) {
             if let s = session.status {
                 KeyValue("model", s.model ?? "—", Ansi.blue)
                 Gauge(label: "ctx", percent: s.contextPercent)
@@ -398,9 +399,9 @@ struct SidePanel: View {
                 NavRow(id: "compact") {
                     Text("[ compact ]").foregroundStyle(session.claudeActive ? Ansi.cyan : Ansi.dim)
                 }
-                if !session.claudeActive { Comment("son oturum · claude kapalı") }
+                if !session.claudeActive { Comment(L("son oturum · claude kapalı", "last session · claude closed")) }
             } else {
-                Comment(session.claudeActive ? "veri bekleniyor…" : "bu sekmede claude yok")
+                Comment(session.claudeActive ? L("veri bekleniyor…", "waiting for data…") : L("bu sekmede claude yok", "no claude in this tab"))
             }
         }
     }
@@ -414,18 +415,18 @@ struct SidePanel: View {
                 Text(model.project?.lastPathComponent ?? "").foregroundStyle(Ansi.project(model.project))
                     .lineLimit(1).truncationMode(.middle)
             }
-            NavRow(id: "create") { Text("[ + yeni skill oluştur ]").foregroundStyle(Ansi.cyan) }
-                .help("Claude'a skill-creator ile yeni skill yazdırır")
+            NavRow(id: "create") { Text(L("[ + yeni skill oluştur ]", "[ + create a new skill ]")).foregroundStyle(Ansi.cyan) }
+                .help(L("Claude'a skill-creator ile yeni skill yazdırır", "Has Claude write a new skill with skill-creator"))
 
-            GroupHeader("proje", count: model.skills.count)
-            if model.skills.isEmpty { Comment(".claude/skills yok") }
+            GroupHeader(L("proje", "project"), count: model.skills.count)
+            if model.skills.isEmpty { Comment(L(".claude/skills yok", "no .claude/skills")) }
             ForEach(model.skills) { skill in
                 NavRow(id: "skill:\(skill.id)") { Check(on: skill.enabled, label: skill.name) }
                     .help(skill.description)
             }
 
             NavRow(id: "library") {
-                GroupHeader("kütüphaneden ekle", count: model.library.count, open: model.showLibrary)
+                GroupHeader(L("kütüphaneden ekle", "add from library"), count: model.library.count, open: model.showLibrary)
             }
             if model.showLibrary {
                 ForEach(model.library) { skill in
@@ -444,16 +445,16 @@ struct SidePanel: View {
                         Text("\(plugin.skills.count)").foregroundStyle(Ansi.dim)
                     }
                 }
-                .help(plugin.skills.isEmpty ? "skill yok (MCP/LSP/hook plugin'i)" : plugin.skills.joined(separator: ", "))
+                .help(plugin.skills.isEmpty ? L("skill yok (MCP/LSP/hook plugin'i)", "no skills (MCP/LSP/hook plugin)") : plugin.skills.joined(separator: ", "))
             }
 
-            NavRow(id: "user") { GroupHeader("kullanıcı", count: model.user.count, open: model.showUser) }
+            NavRow(id: "user") { GroupHeader(L("kullanıcı", "user"), count: model.user.count, open: model.showUser) }
             if model.showUser {
                 ForEach(model.user) { skill in
                     Text("  · \(skill.name)").lineLimit(1).help(skill.description)
                 }
             }
-            Comment("değişiklik yeni oturumda geçerli")
+            Comment(L("değişiklik yeni oturumda geçerli", "changes apply in a new session"))
         }
     }
 
@@ -464,7 +465,7 @@ struct SidePanel: View {
             NavRow(id: "search") {
                 HStack(spacing: 0) {
                     Text("/ ").foregroundStyle(Ansi.yellow)
-                    Text(model.query.isEmpty && !model.searching ? "ara…" : model.query)
+                    Text(model.query.isEmpty && !model.searching ? L("ara…", "search…") : model.query)
                         .foregroundStyle(model.query.isEmpty ? Ansi.dim : Ansi.white)
                     if model.searching { Text("█").foregroundStyle(Ansi.cyan) } // text cursor
                     Spacer()
@@ -490,7 +491,7 @@ struct SidePanel: View {
                 .help(plugin.description)
             }
             if model.resultCount > model.results.count {
-                Comment("+\(model.resultCount - model.results.count) plugin · görmek için ara")
+                Comment(L("+\(model.resultCount - model.results.count) plugin · görmek için ara", "+\(model.resultCount - model.results.count) plugins · search to see them"))
             }
         }
     }
@@ -499,7 +500,7 @@ struct SidePanel: View {
 
     private func duration(_ ms: Double) -> String {
         let m = Int(ms / 60000)
-        return m >= 60 ? "\(m / 60)sa \(m % 60)dk" : "\(m)dk"
+        return m >= 60 ? L("\(m / 60)sa \(m % 60)dk", "\(m / 60)h \(m % 60)m") : L("\(m)dk", "\(m)m")
     }
 }
 
@@ -509,17 +510,18 @@ struct SidePanel: View {
 struct TodoPanel: View {
     @ObservedObject var session: Session
     @ObservedObject private var model = PanelModel.shared
+    @AppStorage(Lang.key) private var language = ""
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if model.focused && model.area == .todo {
-                        Text("↑↓ gez · ⏎ işaretle · ⌫ sil · yaz: ekle · esc çık")
+                        Text(L("↑↓ gez · ⏎ işaretle · ⌫ sil · yaz: ekle · esc çık", "↑↓ move · ⏎ check · ⌫ delete · type: add · esc exit"))
                             .foregroundStyle(Color.black).padding(.horizontal, 4).background(Ansi.cyan)
                     }
                     Box("todo", color: Ansi.red) {
-                        if model.project == nil { Comment("proje klasörü yok") }
+                        if model.project == nil { Comment(L("proje klasörü yok", "no project folder")) }
                         NavRow(id: "todo:add") {
                             HStack(spacing: 0) {
                                 Text("+ ").foregroundStyle(Ansi.cyan)
@@ -527,16 +529,16 @@ struct TodoPanel: View {
                                     Text(model.draft).foregroundStyle(Ansi.white)
                                     Text("█").foregroundStyle(Ansi.cyan)
                                 } else {
-                                    Text("ekle…").foregroundStyle(Ansi.dim)
+                                    Text(L("ekle…", "add…")).foregroundStyle(Ansi.dim)
                                 }
                             }
                         }
-                        .help("Yeni madde · ⏎ ekle · esc vazgeç")
+                        .help(L("Yeni madde · ⏎ ekle · esc vazgeç", "New item · ⏎ add · esc cancel"))
                         let open = model.todos.filter { !$0.done }, done = model.todos.filter(\.done)
-                        if model.todos.isEmpty { Comment("TODO.md boş · ilk madde dosyayı oluşturur") }
+                        if model.todos.isEmpty { Comment(L("TODO.md boş · ilk madde dosyayı oluşturur", "TODO.md is empty · the first item creates it")) }
                         ForEach(open) { TodoRow(todo: $0) }
                         if !done.isEmpty {
-                            NavRow(id: "todo:done") { GroupHeader("bitti", count: done.count, open: model.showDone) }
+                            NavRow(id: "todo:done") { GroupHeader(L("bitti", "done"), count: done.count, open: model.showDone) }
                             if model.showDone { ForEach(done) { TodoRow(todo: $0) } }
                         }
                     }

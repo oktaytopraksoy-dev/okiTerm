@@ -114,3 +114,11 @@ assert(modelID(displayName: "Claude Fable 5 (1M context)") == "claude-fable-5")
 assert(modelID(displayName: "Sonnet 4.6") == "claude-sonnet-4-6")
 assert(modelID(displayName: "GPT") == nil)
 print("models ok")
+
+// UI language: the setting wins over the system language; scripts get the same language.
+UserDefaults.standard.set("en", forKey: Lang.key)
+assert(L("ara", "find") == "find" && Lang.locale.identifier == "en")
+UserDefaults.standard.set("tr", forKey: Lang.key)
+assert(L("ara", "find") == "ara")
+UserDefaults.standard.removeObject(forKey: Lang.key)
+print("lang ok")

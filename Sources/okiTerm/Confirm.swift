@@ -41,7 +41,7 @@ private struct ConfirmView: View {
             Text(detail).foregroundStyle(Ansi.dim).font(.system(size: 13, design: .monospaced))
             HStack(spacing: 10) {
                 Spacer()
-                button("Vazgeç", Ansi.text) { finish(false) }.keyboardShortcut(.cancelAction)
+                button(L("Vazgeç", "Cancel"), Ansi.text) { finish(false) }.keyboardShortcut(.cancelAction)
                 button(ok, Ansi.red) { finish(true) }.keyboardShortcut(.defaultAction)
             }
             .padding(.top, 6)

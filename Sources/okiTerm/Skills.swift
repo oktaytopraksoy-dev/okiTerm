@@ -228,7 +228,7 @@ enum Market {
     static func install(_ plugin: MarketPlugin, project: URL, done: @escaping @Sendable (Bool, String) -> Void) {
         // The id goes into a shell command line: allow only plain plugin-id characters.
         guard plugin.id.range(of: #"^[A-Za-z0-9._@-]+$"#, options: .regularExpression) != nil else {
-            return done(false, "geçersiz plugin adı")
+            return done(false, L("geçersiz plugin adı", "invalid plugin name"))
         }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")

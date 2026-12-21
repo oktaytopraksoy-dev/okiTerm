@@ -6,16 +6,17 @@ import SwiftUI
 struct FindBar: View {
     let term: TerminalView
     @State private var query = ""
+    @AppStorage(Lang.key) private var language = ""
     @State private var options = SearchOptions()
     @State private var summary: (index: Int, total: Int) = (0, 0)
     @FocusState private var focused: Bool
     @State private var saved: (NSColor, NSColor)? // selection colors to put back on close
 
     var body: some View {
-        Box("ara", color: Ansi.yellow) {
+        Box(L("ara", "find"), color: Ansi.yellow) {
             HStack(spacing: 0) {
                 Text("/ ").foregroundStyle(Ansi.yellow)
-                TextField("", text: $query, prompt: Text("ara…").foregroundStyle(Ansi.dim))
+                TextField("", text: $query, prompt: Text(L("ara…", "find…")).foregroundStyle(Ansi.dim))
                     .textFieldStyle(.plain)
                     .foregroundStyle(Ansi.white)
                     .focused($focused)
@@ -27,7 +28,7 @@ struct FindBar: View {
                         return .handled
                     }
                     .onExitCommand(perform: close)
-                Text(query.isEmpty ? "" : summary.total == 0 ? "yok" : "\(summary.index)/\(summary.total)")
+                Text(query.isEmpty ? "" : summary.total == 0 ? L("yok", "none") : "\(summary.index)/\(summary.total)")
                     .foregroundStyle(summary.total == 0 && !query.isEmpty ? Ansi.red : Ansi.dim)
                     .frame(minWidth: 60, alignment: .trailing)
             }
@@ -36,7 +37,7 @@ struct FindBar: View {
                 Key("↓") { find(forward: true) }
                 Toggle("Aa", $options.caseSensitive)
                 Toggle(".*", $options.regex)
-                Toggle("kelime", $options.wholeWord)
+                Toggle(L("kelime", "word"), $options.wholeWord)
                 Spacer()
                 Key("✕", color: Ansi.red, action: close)
             }

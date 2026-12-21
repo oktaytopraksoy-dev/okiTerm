@@ -5,7 +5,7 @@ skills and plugins, a marketplace search, and notifications when Claude finishes
 Near the usage limit it can continue the same session on a second Claude account, or hand off
 to Codex with a summary.
 
-The UI text is Turkish for now.
+The interface is in Turkish and English: it follows your macOS language, and can be switched in settings (⌘,).
 
 ## Requirements
 

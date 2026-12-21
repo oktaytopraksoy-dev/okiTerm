@@ -64,7 +64,7 @@ enum TodoFile {
     private static func edit(_ todo: Todo, in project: URL, _ change: (inout [String]) -> Void) throws {
         var lines = lines(project)
         guard todo.line < lines.count, parse(lines[todo.line], line: todo.line) == todo else {
-            throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "TODO.md değişmiş, tekrar dene"])
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: L("TODO.md değişmiş, tekrar dene", "TODO.md changed, try again")])
         }
         change(&lines)
         try save(lines, project)
