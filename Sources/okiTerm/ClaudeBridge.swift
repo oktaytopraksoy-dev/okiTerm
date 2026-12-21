@@ -25,13 +25,23 @@ enum ClaudeBridge {
     static let secondConfigDir = home.appendingPathComponent(".claude-2").path
 
     /// Logged-in email of a config dir, nil if not logged in. The default dir keeps it in ~/.claude.json.
+    /// The panel asks on every redraw and ~/.claude.json is hundreds of KB, so the answer is cached
+    /// until the file's mtime or size changes: a stat per call instead of a full JSON parse.
+    /// ponytail: unsynchronized cache, fine while every caller is on the main thread.
     static func email(configDir: String) -> String? {
         let file = configDir == mainConfigDir ? home.appendingPathComponent(".claude.json").path : configDir + "/.claude.json"
-        guard let data = FileManager.default.contents(atPath: file),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return nil }
-        return (json["oauthAccount"] as? [String: Any])?["emailAddress"] as? String
+        let attrs = try? FileManager.default.attributesOfItem(atPath: file)
+        let stamp = "\((attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? -1)/\(attrs?[.size] as? Int ?? -1)"
+        if let hit = emailCache[file], hit.stamp == stamp { return hit.email }
+        var email: String?
+        if attrs != nil, let data = FileManager.default.contents(atPath: file),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            email = (json["oauthAccount"] as? [String: Any])?["emailAddress"] as? String
+        }
+        emailCache[file] = (stamp, email)
+        return email
     }
+    private static var emailCache: [String: (stamp: String, email: String?)] = [:]
 
     /// Config dir a session transcript belongs to; the default account when there is no session yet.
     static func configDir(of transcript: String?) -> String {
@@ -300,4 +310,38 @@ func modelLabel(_ id: String) -> String {
 func modelID(displayName: String) -> String? {
     let name = displayName.lowercased()
     return models.filter { name.contains(modelLabel($0)) }.max { modelLabel($0).count < modelLabel($1).count }
+}
+
+/// Images claude was sent in a session, by their `[Image #N]` number: each user message in the
+/// transcript lists its numbers in `imagePasteIds` and carries the images, in that order, as base64.
+/// Covers ⌃V pastes and drops alike, and numbering that restarts with each session.
+/// Reads only what was appended since the last call (transcripts grow to many MB).
+/// ponytail: unsynchronized cache, main thread only.
+enum TranscriptImages {
+    private static var cache: [String: (offset: UInt64, images: [Int: Data])] = [:]
+
+    static func of(_ path: String) -> [Int: Data] {
+        var entry = cache[path] ?? (0, [:])
+        guard let file = FileHandle(forReadingAtPath: path) else { return entry.images }
+        defer { try? file.close() }
+        let size = (try? file.seekToEnd()) ?? 0
+        if size < entry.offset { entry = (0, [:]) } // rewritten
+        try? file.seek(toOffset: entry.offset)
+        guard let data = try? file.readToEnd(), let lastNewline = data.lastIndex(of: 10) else { return entry.images }
+        let complete = data[data.startIndex...lastNewline] // a half-written last line waits for the next call
+        entry.offset += UInt64(complete.count)
+        for line in complete.split(separator: 10) where line.range(of: Data("imagePasteIds".utf8)) != nil {
+            guard let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  let ids = json["imagePasteIds"] as? [Int],
+                  let content = (json["message"] as? [String: Any])?["content"] as? [[String: Any]] else { continue }
+            let images = content.compactMap { block -> Data? in
+                guard block["type"] as? String == "image",
+                      let b64 = (block["source"] as? [String: Any])?["data"] as? String else { return nil }
+                return Data(base64Encoded: b64)
+            }
+            for (id, image) in zip(ids, images) { entry.images[id] = image }
+        }
+        cache[path] = entry
+        return entry.images
+    }
 }

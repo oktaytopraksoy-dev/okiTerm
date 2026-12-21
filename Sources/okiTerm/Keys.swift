@@ -98,8 +98,15 @@ struct Shortcut: Codable, Hashable {
         if m.contains(.shift) { s += "⇧" }
         if m.contains(.command) { s += "⌘" }
         let names: [UInt16: String] = [36: "⏎", 48: "⇥", 49: "space", 51: "⌫", 53: "esc", 117: "⌦",
-                                       123: "←", 124: "→", 125: "↓", 126: "↑"]
-        return s + (names[keyCode] ?? (Self.layoutChar(keyCode) ?? char).uppercased())
+                                       123: "←", 124: "→", 125: "↓", 126: "↑",
+                                       116: "PgUp", 121: "PgDn", 115: "Home", 119: "End", 114: "help",
+                                       122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6",
+                                       98: "F7", 100: "F8", 101: "F9", 109: "F10", 103: "F11", 111: "F12"]
+        if let name = names[keyCode] { return s + name }
+        let c = Self.layoutChar(keyCode) ?? char
+        // AppKit gives function keys private-use characters (U+F700…), which no font draws.
+        if c.isEmpty || c.unicodeScalars.contains(where: { (0xF700...0xF8FF).contains($0.value) }) { return s + "key \(keyCode)" }
+        return s + c.uppercased()
     }
 
     /// What the key prints on the current keyboard layout (keys match by position, so a US-labeled

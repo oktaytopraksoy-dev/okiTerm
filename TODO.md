@@ -5,18 +5,19 @@ Kodda bilerek ertelenenler `ponytail:` yorumlarında (`/ponytail-debt` ile liste
 
 ## Açık
 - [x] Ekran görüntüleri: ~/Desktop/okiTerm-screenshots (2026-12-21). GIF yok, istenirse çekilecek
-- [ ] ⌘F sayacı: eşleşmeler boyalıyken "yok" yazıyor (arama kutusu sorgu dolu açılınca görüldü, elle de dene) (`FindBar.swift`)
-- [ ] Ayarlar: "Yazıyı büyüt/küçült" kısayolu `⌘?` kutusu olarak çiziliyor (TR klavyede +/- karakteri fontta yok?) (`Keys.swift`)
-- [ ] GitHub repo + `v0.1.0` tag; `backup-before-email-rewrite` dalını push ETME (eski gmail'li geçmiş), yayından sonra sil
+- [x] (2026-12-21: sayaç 0.5 sn'de bir yenileniyor, sonradan gelen çıktı da sayılıyor) ⌘F sayacı: eşleşmeler boyalıyken "yok" yazıyor (arama kutusu sorgu dolu açılınca görüldü, elle de dene) (`FindBar.swift`)
+- [x] (2026-12-21: PgUp/PgDn/Home/End/F1-F12 isimleri; diğer fonksiyon tuşları "key N") Ayarlar: "Yazıyı büyüt/küçült" kısayolu `⌘?` kutusu olarak çiziliyor (TR klavyede +/- karakteri fontta yok?) (`Keys.swift`)
+- [x] GitHub repo + `v0.1.0` tag (2026-12-21, github.com/oktaytopraksoy-dev/okiTerm, sadece main)
+- [ ] Yerel `backup-before-email-rewrite` dalını sil (eski gmail'li geçmiş, push edilmedi)
 - [x] Elle test: ⌘F kutusu — yazınca canlı arama, ⏎/⇧⏎, [✓]Aa/.*/kelime, esc ve ⌘F ile kapanma, sayaç
 - [x] Elle test: kayan imleç (shell'de ←/→, hızlı tekrar, ⌘+ sonrası). Ayarlar > imleç ile kapatılabiliyor (`SmoothCaret.swift`)
 - [ ] Elle test: ekran görüntüsü küçük resmi, Finder dosyası ve tarayıcıdan resim sürükle-bırak (claude içinde `[Image #1]` görünmeli)
 - [ ] Elle test: claude'da `[Image #N]` yerine küçük kare + `#N` görünüyor mu, scroll'da yerinde kalıyor mu; tıklayınca modal (esc/tık kapatır) (`Drop.swift`)
-- [ ] `[Image #N]` eşleşmesi: ⌃V ile yapıştırılan resimler ve yeni claude oturumu numarayı kaydırır (`Drop.swift` ponytail notu)
+- [x] (2026-12-21: numara transcript'teki `imagePasteIds`'ten; gönderilmemiş ⌃V hâlâ kaydırır) `[Image #N]` eşleşmesi: ⌃V ile yapıştırılan resimler ve yeni claude oturumu numarayı kaydırır (`Drop.swift` ponytail notu)
 - [ ] Elle test: imleç izi (kitty tarzı), ayarlar > imleç > "arkasında iz bıraksın" (`SmoothCaret.swift`)
 - [ ] Elle test: ayarlar modalı (⌘, / araç çubuğu), esc ile kapanma, kısayol kaydı sırasında esc
 - [ ] Elle test: limit %85 → uyarı → "Codex'e geç" → yeni sekmede oturum özeti + `codex` (`handoff.sh`)
-- [ ] Codex'e devir: özet hep son Claude oturumundan (last.json), aktif sekmenin oturumu değil
+- [x] (2026-12-21: aktif sekmenin hesabı, `pickAccount`) Codex'e devir: özet hep son Claude oturumundan (last.json), aktif sekmenin oturumu değil
 - [x] Elle test (2026-12-21 geçti: ayrı `-93e51553` kaydı, 1. hesap ezilmedi): panel "2. hesap: giriş yap" → `CLAUDE_CONFIG_DIR=~/.claude-2 claude` login; Keychain'de 1. hesabın girişi ezilmiyor mu (`security dump-keychain | grep Claude`)
 - [x] Elle test (2026-12-21 geçti): kullanım kutusunda "hesap <mail>" aktif hesabı gösteriyor; 2. hesaba geçince mail değişiyor, "diğer:" satırı karşı hesap
 - [x] Elle test (2026-12-21 geçti, 1→2 ve 2→1; kullanım ilk yanıttan sonra görünüyor): limit %85 → "<2. hesap> ile devam et" → yeni sekmede aynı oturum tüm bağlamla (`switch.sh`); 2→1 dönüş
@@ -41,14 +42,16 @@ Kodda bilerek ertelenenler `ponytail:` yorumlarında (`/ponytail-debt` ile liste
 - [x] Review: `resets_at` yoksa %85 uyarısı hiç çıkmıyor — codexOffered varsayılanı 0 (`okiTerm.swift:305`)
 - [x] Review: ⌘F açıkken sekme değişince FindBar eski terminale bağlı kalıyor, renkler bozuluyor (`okiTerm.swift:577`)
 - [x] Review: todo yazarken ok/Home/End/F tuşları görünmez U+F7xx karakterlerini TODO.md'ye yazıyor (`SidePanel.swift:256`)
-- [ ] Review: panel her saniye ~/.claude.json'u 2-3 kez ana thread'de parse ediyor (`SidePanel.swift:360`)
+- [x] (2026-12-21: mail mtime+boyutla önbellekte) Review: panel her saniye ~/.claude.json'u 2-3 kez ana thread'de parse ediyor (`SidePanel.swift:360`)
 - [x] Review: ayarlar açıkken başka pencerelerin tuşları yutuluyor (NSOpenPanel, onay) (`okiTerm.swift:99`)
 - [x] Review: zsh ↓ sarmalayıcısı kullanıcının `^[[B` bağlamasını eziyor (`ClaudeBridge.swift:147`)
 - [x] Review: pencere sıfırlandıktan sonra da "limit yakın" kalıyor, resets_at geçmiş mi bakılmıyor (`ClaudeBridge.swift:232`)
 - [x] Review: panel odaklıyken ⌘F → yazılanlar arama kutusuna değil panele gidiyor (`okiTerm.swift:99`)
-- [ ] Review: iki hesap aynı anda çalışınca tek last.json → panel gidip geliyor, %85 uyarısı tekrar tekrar (`okiTerm.swift:222`)
+- [x] (2026-12-21: panel aktif sekmenin hesabını gösterir, %85 uyarısı hesap başına) Review: iki hesap aynı anda çalışınca tek last.json → panel gidip geliyor, %85 uyarısı tekrar tekrar (`okiTerm.swift:222`)
 - [x] Review: TR Q'da ⌘, ayarları açmıyor (keyCode 43 = ö); menü öğesinin kısayolu yok (`Keys.swift:133`)
 - [x] Review: termConfirm NSPanel uygulama arka plandayken gizleniyor, modal kilitliyor — hidesOnDeactivate=false + activate (`Confirm.swift:10`)
+
+- [ ] Elle test (2026-12-21 düzeltmeleri): ⌘F sayacı claude çıktısı gelirken doğru mu; ayarlarda PgUp/PgDn yazısı; ⌃V ile yapıştırılan resim gönderildikten sonra doğru küçük resim; iki hesap iki sekmede: panel sekmeye göre değişiyor, %85 uyarısı bir kez
 
 ## Bitti
 - [x] Arama vurgusu belirgin, ⌘A girdi satırı, marketplace tıkla-yaz, effort seçimi

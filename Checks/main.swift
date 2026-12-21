@@ -63,6 +63,9 @@ assert(ClaudeBridge.email(configDir: second) == nil)
 write(".claude-2/.claude.json", #"{"oauthAccount":{"emailAddress":"b@x"}}"#)
 write(".claude.json", #"{"oauthAccount":{"emailAddress":"a@x"}}"#)
 assert(ClaudeBridge.email(configDir: second) == "b@x" && ClaudeBridge.email(configDir: main) == "a@x")
+// cached by mtime+size: a changed file (here a longer one) is read again
+write(".claude.json", #"{"oauthAccount":{"emailAddress":"aa@x"}}"#)
+assert(ClaudeBridge.email(configDir: main) == "aa@x")
 // marketplace: name matches before description matches
 let all = Market.all()
 assert(all.count == 2, "market \(all.count)")
@@ -122,3 +125,13 @@ UserDefaults.standard.set("tr", forKey: Lang.key)
 assert(L("ara", "find") == "ara")
 UserDefaults.standard.removeObject(forKey: Lang.key)
 print("lang ok")
+
+// transcript images: [Image #N] → the image sent with that number, read incrementally
+let tx = home.appendingPathComponent("t.jsonl").path
+let png1 = Data([1, 2, 3]).base64EncodedString(), png2 = Data([4, 5]).base64EncodedString()
+write("t.jsonl", #"{"type":"user","imagePasteIds":[2,3],"message":{"content":[{"type":"text","text":"x"},{"type":"image","source":{"data":"\#(png1)"}},{"type":"image","source":{"data":"\#(png2)"}}]}}"# + "\n")
+assert(TranscriptImages.of(tx)[2] == Data([1, 2, 3]) && TranscriptImages.of(tx)[3] == Data([4, 5]) && TranscriptImages.of(tx)[1] == nil)
+let h = FileHandle(forWritingAtPath: tx)!; h.seekToEndOfFile()
+h.write(Data((#"{"type":"user","imagePasteIds":[1],"message":{"content":[{"type":"image","source":{"data":"\#(png2)"}}]}}"# + "\n").utf8)); h.closeFile()
+assert(TranscriptImages.of(tx)[1] == Data([4, 5]) && TranscriptImages.of(tx)[2] == Data([1, 2, 3]))
+print("transcriptImages ok")

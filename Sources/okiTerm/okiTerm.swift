@@ -206,7 +206,7 @@ final class Tabs: ObservableObject {
 
     @Published private(set) var sessions: [Session] = []
     @Published private(set) var selected: Session.ID?
-    @Published private(set) var account: ClaudeStatus? // newest status from any tab (usage limits)
+    @Published private(set) var account: ClaudeStatus? // current tab's Claude account, see pickAccount()
     @Published var showSettings = false
     @Published var showFind = false
 
@@ -223,14 +223,14 @@ final class Tabs: ObservableObject {
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
             MainActor.assumeIsolated {
                 let tabs = Tabs.shared
-                tabs.account = ClaudeStatus.load(ClaudeBridge.lastStatusURL)
-                tabs.offerCodexIfNearLimit()
                 let before = tabs.sessions.map { "\($0.project?.path ?? "")|\($0.model)" }
                 for s in tabs.sessions {
                     let project = s.project
                     s.poll(focused: NSApp.isActive && s.id == tabs.selected)
                     if s.project != project { tabs.regroup(s) }
                 }
+                tabs.account = tabs.pickAccount()
+                tabs.offerCodexIfNearLimit()
                 // regroup tab bar / refresh model picker
                 if tabs.sessions.map({ "\($0.project?.path ?? "")|\($0.model)" }) != before { tabs.objectWillChange.send() }
             }
@@ -304,11 +304,22 @@ final class Tabs: ObservableObject {
         current?.send("CLAUDE_CONFIG_DIR=\(shellEscape(ClaudeBridge.secondConfigDir)) claude\r")
     }
 
-    /// Asks once per usage window (keyed by its reset time) when it passes 85%.
+    /// The account the panel, the %85 alert, Codex and "continue on" work with: the current tab's
+    /// Claude session. last.json is the newest status of any tab, so it wins when it is the same
+    /// account (fresher usage numbers); with two accounts running it alone made the panel flip.
+    private func pickAccount() -> ClaudeStatus? {
+        let last = ClaudeStatus.load(ClaudeBridge.lastStatusURL)
+        guard let mine = current?.status else { return last }
+        guard let last else { return mine }
+        return ClaudeBridge.configDir(of: mine.transcriptPath) == ClaudeBridge.configDir(of: last.transcriptPath) ? last : mine
+    }
+
+    /// Asks once per usage window (keyed by its reset time) and account when it passes 85%.
     private func offerCodexIfNearLimit() {
+        let key = "codexOffered:" + ClaudeBridge.configDir(of: account?.transcriptPath)
         guard let near = account?.nearLimit,
-              UserDefaults.standard.object(forKey: "codexOffered") as? Double != near.reset else { return }
-        UserDefaults.standard.set(near.reset, forKey: "codexOffered")
+              UserDefaults.standard.object(forKey: key) as? Double != near.reset else { return }
+        UserDefaults.standard.set(near.reset, forKey: key)
         DispatchQueue.main.async { [self] in // not inside the timer callback
             let other = otherAccount
             let alert = NSAlert()

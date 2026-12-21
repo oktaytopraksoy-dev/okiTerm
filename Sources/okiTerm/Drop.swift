@@ -69,23 +69,40 @@ final class DropTerminal: LocalProcessTerminalView {
 
     // MARK: Clickable [Image #N]
 
-    /// Images dropped into this tab, in order: claude names them `[Image #1]`, `[Image #2]`…
-    // ponytail: claude also counts ⌃V pastes and restarts at #1 per session, which this list
-    // doesn't see; then a click opens the wrong (or no) image. Read claude's transcript if that bites.
+    /// Images dropped into this tab since its claude session started, in order. Only for numbers
+    /// claude hasn't sent yet: once a message is sent, the transcript has the real `[Image #N]`.
+    // ponytail: an unsent ⌃V paste shifts this list's numbering until the message is sent.
     private var images: [URL] = []
+    private var imagesSession: String?
     private var hookQueued = false
     private let smoothCaret = SmoothCaret()
 
     private func rememberImages(_ urls: [URL]) {
+        _ = currentTranscript()
         images += urls.filter { NSImage(contentsOf: $0) != nil }
+    }
+
+    /// This tab's claude transcript; a new session empties the drop list (claude restarts at #1).
+    private func currentTranscript() -> String? {
+        let transcript = Tabs.shared.sessions.first { $0.term === self }?.status?.transcriptPath
+        if transcript != imagesSession, imagesSession != nil { images = [] }
+        imagesSession = transcript
+        return transcript
+    }
+
+    /// The image claude calls `[Image #n]` in this tab's session.
+    private func image(number n: Int) -> NSImage? {
+        let transcript = currentTranscript()
+        if let transcript, let data = TranscriptImages.of(transcript)[n] { return NSImage(data: data) }
+        return images.indices.contains(n - 1) ? NSImage(contentsOf: images[n - 1]) : nil
     }
 
     /// A plain click on `[Image #N]` (or its thumbnail) opens that image in a modal; anything else is the terminal's.
     override func mouseDown(with event: NSEvent) {
         guard event.clickCount == 1, event.modifierFlags.intersection([.shift, .option, .command]).isEmpty,
-              let url = image(at: convert(event.locationInWindow, from: nil))
+              let image = image(at: convert(event.locationInWindow, from: nil))
         else { return super.mouseDown(with: event) }
-        guard let window, let content = window.contentView, let image = NSImage(contentsOf: url) else { return }
+        guard let window, let content = window.contentView else { return }
         let modal = ImageModal(image: image, frame: content.bounds)
         content.addSubview(modal)
         window.makeFirstResponder(modal)
@@ -105,13 +122,12 @@ final class DropTerminal: LocalProcessTerminalView {
         thumbs.forEach { $0.removeFromSuperview() }
         thumbs = []
         let cell = cellSize
-        guard !images.isEmpty, cell.width > 0, cell.height > 0 else { return }
+        guard cell.width > 0, cell.height > 0 else { return }
         for (r, row) in terminalStateSnapshot().visibleRows.enumerated() {
             let widths = row.cellWidths.filter { $0 > 0 }
             let text = row.text
             for match in text.matches(of: #/\[Image #(\d+)\]/#) {
-                guard let n = Int(match.output.1), images.indices.contains(n - 1),
-                      let image = NSImage(contentsOf: images[n - 1]) else { continue }
+                guard let n = Int(match.output.1), let image = image(number: n) else { continue }
                 let lo = text.distance(from: text.startIndex, to: match.range.lowerBound)
                 let hi = text.distance(from: text.startIndex, to: match.range.upperBound)
                 let col = widths.prefix(lo).reduce(0, +), span = widths[lo..<min(hi, widths.count)].reduce(0, +)
@@ -145,9 +161,9 @@ final class DropTerminal: LocalProcessTerminalView {
         return box
     }
 
-    private func image(at point: CGPoint) -> URL? {
+    private func image(at point: CGPoint) -> NSImage? {
         let cell = cellSize
-        guard !images.isEmpty, cell.width > 0, cell.height > 0 else { return nil }
+        guard cell.width > 0, cell.height > 0 else { return nil }
         let rows = terminalStateSnapshot().visibleRows
         let r = Int((bounds.height - point.y) / cell.height), col = Int(point.x / cell.width)
         guard rows.indices.contains(r) else { return nil }
@@ -155,8 +171,7 @@ final class DropTerminal: LocalProcessTerminalView {
         let widths = rows[r].cellWidths.filter { $0 > 0 }
         var index = 0, x = 0
         while index < widths.count, x + widths[index] <= col { x += widths[index]; index += 1 }
-        guard let n = imageRef(in: rows[r].text, at: index), images.indices.contains(n - 1) else { return nil }
-        return images[n - 1]
+        return imageRef(in: rows[r].text, at: index).flatMap(image(number:))
     }
 
     private func hookCaret() {

@@ -59,6 +59,13 @@ struct FindBar: View {
         }
         .onChange(of: query) { find(forward: true) }
         .onChange(of: options) { find(forward: true) }
+        // The highlights repaint with every frame, the counter only on a find: output that arrives
+        // later (claude redrawing, a command printing) left it at "none" over painted matches.
+        // ponytail: polls; SwiftTerm keeps the count until the content changes, so a quiet screen costs nothing.
+        .onReceive(Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()) { _ in
+            guard !query.isEmpty else { return }
+            summary = term.searchMatchSummary(query, options: options)
+        }
     }
 
     private func find(forward: Bool) {
