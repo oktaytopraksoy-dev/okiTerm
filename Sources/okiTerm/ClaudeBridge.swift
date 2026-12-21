@@ -16,6 +16,34 @@ enum ClaudeBridge {
     static let dir = home.appendingPathComponent(".okiterm")
     static let stateDir = dir.appendingPathComponent("state")
     static let settingsPath = dir.appendingPathComponent("claude-settings.json").path
+    static let handoffScript = dir.appendingPathComponent("handoff.sh").path
+    static let switchScript = dir.appendingPathComponent("switch.sh").path
+
+    // MARK: Second Claude account (its own CLAUDE_CONFIG_DIR; the default account uses ~/.claude)
+
+    static let mainConfigDir = home.appendingPathComponent(".claude").path
+    static let secondConfigDir = home.appendingPathComponent(".claude-2").path
+
+    /// Logged-in email of a config dir, nil if not logged in. The default dir keeps it in ~/.claude.json.
+    static func email(configDir: String) -> String? {
+        let file = configDir == mainConfigDir ? home.appendingPathComponent(".claude.json").path : configDir + "/.claude.json"
+        guard let data = FileManager.default.contents(atPath: file),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        return (json["oauthAccount"] as? [String: Any])?["emailAddress"] as? String
+    }
+
+    /// Config dir a session transcript belongs to; the default account when there is no session yet.
+    static func configDir(of transcript: String?) -> String {
+        transcript?.hasPrefix(secondConfigDir + "/") == true ? secondConfigDir : mainConfigDir
+    }
+
+    /// The other account's config dir for a session transcript (…/<config>/projects/<slug>/<id>.jsonl).
+    /// ponytail: two accounts, flip between them; a list if a third ever shows up.
+    static func otherConfigDir(of transcript: String) -> String? {
+        guard transcript.hasSuffix(".jsonl"), transcript.contains("/projects/") else { return nil }
+        return transcript.hasPrefix(secondConfigDir + "/") ? mainConfigDir : secondConfigDir
+    }
 
     static func statusURL(_ tab: UUID) -> URL { stateDir.appendingPathComponent("\(tab).json") }
     /// Newest status from any tab: usage limits are per account, so every tab can show them.
@@ -52,6 +80,36 @@ enum ClaudeBridge {
             for f in ~/.bash_profile ~/.bash_login ~/.profile; do [ -f "$f" ] && { . "$f"; break; }; done
             claude() { command claude --settings "$HOME/.okiterm/claude-settings.json" "$@"; }
             """,
+            // Claude limit near: summarize the session (forked, original untouched), start Codex with it.
+            handoffScript: """
+            #!/bin/sh
+            # okiTerm: hand a Claude session over to OpenAI Codex. Usage: handoff.sh <claude-session-id> [config dir]
+            # The session lives under the account it ran on; the default account runs without CLAUDE_CONFIG_DIR.
+            [ -n "$2" ] && [ "$2" != "$HOME/.claude" ] && export CLAUDE_CONFIG_DIR="$2"
+            out="$HOME/.okiterm/handoff-$1.md"
+            echo "okiTerm: Claude oturumu özetleniyor, Codex'e aktarılacak…"
+            command claude -p --resume "$1" --fork-session "Claude kullanım limiti doluyor; bu iş OpenAI Codex'te devam edecek. \\
+            Codex için devir notu yaz: amaç, yapılanlar (değişen dosyalar), şu anki durum, açık sorunlar/kararlar, \\
+            sıradaki somut adımlar. Sadece markdown, giriş cümlesi yok, araç kullanma." > "$out" && [ -s "$out" ] \\
+              || { echo "özet alınamadı, Codex boş başlıyor"; exec codex; }
+            echo "özet: $out"
+            exec codex "Bu iş Claude Code'da başladı, aşağıdaki devir notuyla aynı şekilde devam et. Önce durumu doğrula, sonra sıradaki adımla devam et.
+
+            $(cat "$out")"
+            """,
+            // Continue a session on the other Claude account: copy its transcript over, resume it there.
+            switchScript: """
+            #!/bin/sh
+            # okiTerm: usage: switch.sh <transcript.jsonl> <target config dir>
+            src="$1"; to="$2"
+            id=$(basename "$src" .jsonl); dest="$to/projects/$(basename "$(dirname "$src")")"
+            mkdir -p "$dest" && cp "$src" "$dest/" || { echo "oturum kopyalanamadı"; exit 1; }
+            [ -d "${src%.jsonl}" ] && cp -R "${src%.jsonl}" "$dest/"
+            # The default account must run without CLAUDE_CONFIG_DIR (its login is stored under that).
+            if [ "$to" = "$HOME/.claude" ]; then unset CLAUDE_CONFIG_DIR; else export CLAUDE_CONFIG_DIR="$to"; fi
+            echo "okiTerm: oturum diğer hesapta sürüyor ($to)"
+            exec claude --settings "$HOME/.okiterm/claude-settings.json" --resume "$id"
+            """,
             hook: """
             #!/bin/sh
             # okiTerm: leave Notification/Stop events for the app to pick up.
@@ -76,6 +134,22 @@ enum ClaudeBridge {
             _oki_src .zshrc
             # okiTerm: every claude run reports status/notifications to the okiTerm side panel.
             claude() { command claude --settings "$HOME/.okiterm/claude-settings.json" "$@"; }
+            # okiTerm: arrow-key file picking. Tab opens the selectable list at once (not on the 2nd Tab),
+            # and after `cd ` (or any `cmd `) ↓ opens it too; arrows move, ⏎ picks, esc/^G cancels.
+            zmodload zsh/complist
+            zstyle ':completion:*' menu select
+            setopt menu_complete
+            _oki_down_OB=${${(z)$(bindkey '^[OB')}[2]:-down-line-or-history}
+            _oki_down_B=${${(z)$(bindkey '^[[B')}[2]:-down-line-or-history}
+            _oki_down() {
+              if [[ $LBUFFER == *' ' && -z $RBUFFER && -n ${LBUFFER// } ]]; then zle menu-complete
+              elif [[ $KEYS == $'\\e[B' ]]; then zle $_oki_down_B
+              else zle $_oki_down_OB; fi
+            }
+            zle -N _oki_down
+            bindkey '^[OB' _oki_down
+            bindkey '^[[B' _oki_down
+            bindkey -M menuselect '^[' send-break
             """,
             ".zlogin": """
             _oki_src .zlogin
@@ -155,6 +229,15 @@ struct ClaudeStatus {
     var fiveHourReset: Double? { number("rate_limits", "five_hour", "resets_at") }
     var week: Double? { number("rate_limits", "seven_day", "used_percentage") }
     var weekReset: Double? { number("rate_limits", "seven_day", "resets_at") }
+    var sessionId: String? { string("session_id").flatMap { UUID(uuidString: $0) != nil ? $0 : nil } } // goes into a shell line
+    var cwd: String? { string("cwd") }
+    var transcriptPath: String? { string("transcript_path") }
+    /// Usage of the fullest window, if it is at 85%+, with that window's reset time (so we warn once per window).
+    var nearLimit: (percent: Double, reset: Double)? {
+        let windows = [(fiveHour, fiveHourReset), (week, weekReset)].compactMap { p, r in p.map { ($0, r ?? 0) } }
+        let now = Date().timeIntervalSince1970
+        return windows.filter { $0.0 >= 85 && ($0.1 == 0 || $0.1 > now) }.max { $0.0 < $1.0 }
+    }
     var cost: Double? { number("cost", "total_cost_usd") }
     var durationMs: Double? { number("cost", "total_duration_ms") }
     var linesAdded: Double? { number("cost", "total_lines_added") }
@@ -173,4 +256,50 @@ struct ClaudeEvent: Decodable {
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try? decoder.decode(ClaudeEvent.self, from: data)
     }
+}
+
+/// Backslash-escapes a path like Terminal.app does on drop. Control characters are removed
+/// so a crafted file name can't press Return or end the bracketed paste.
+func shellEscape(_ path: String) -> String {
+    var out = ""
+    for c in path where !c.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) {
+        if " \t\\'\"`$&|;<>()[]{}*?!#~=^".contains(c) { out.append("\\") }
+        out.append(c)
+    }
+    return out
+}
+
+/// The N of a `[Image #N]` label covering character `index` of `line`, as claude prints dropped images.
+func imageRef(in line: String, at index: Int) -> Int? {
+    let chars = Array(line)
+    guard chars.indices.contains(index) else { return nil }
+    let text = String(chars)
+    for match in text.matches(of: #/\[Image #(\d+)\]/#) {
+        let lo = text.distance(from: text.startIndex, to: match.range.lowerBound)
+        let hi = text.distance(from: text.startIndex, to: match.range.upperBound)
+        if (lo..<hi).contains(index) { return Int(match.output.1) }
+    }
+    return nil
+}
+
+// Full model IDs for `claude --model` / `/model` (aliases only reach the newest of each line).
+// ponytail: hand-kept list, update when models ship/retire (platform.claude.com/docs/en/models/overview).
+let models = [
+    "claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
+    "claude-fable-5-1", "claude-fable-5", "claude-opus-5", "claude-sonnet-5",
+    "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-4-6",
+    "claude-opus-4-5", "claude-haiku-4-5",
+]
+let defaultModel = "claude-opus-5-5"
+
+/// `claude-opus-4-5` → `opus 4.5`, matching claude's display name ("Opus 4.5").
+func modelLabel(_ id: String) -> String {
+    let parts = id.split(separator: "-").dropFirst() // drop "claude"
+    return "\(parts.first ?? "") \(parts.dropFirst().joined(separator: "."))"
+}
+
+/// Model ID for a display name claude reports; longest label wins so "Opus 5.5" isn't read as "opus 5".
+func modelID(displayName: String) -> String? {
+    let name = displayName.lowercased()
+    return models.filter { name.contains(modelLabel($0)) }.max { modelLabel($0).count < modelLabel($1).count }
 }

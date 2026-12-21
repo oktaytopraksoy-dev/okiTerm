@@ -44,6 +44,25 @@ assert(Skills.project(proj)[0].enabled)
 write("s.json", #"{"context_window":{"used_percentage":null,"total_input_tokens":"weird"},"rate_limits":{"seven_day":{"used_percentage":85}}}"#)
 let s = ClaudeStatus.load(home.appendingPathComponent("s.json"))!
 assert(s.contextPercent == nil && s.contextTokens == nil && s.week == 85)
+// Codex handoff: fullest window at 85%+, its reset time; below 85 nothing; session id must be a UUID
+assert(s.nearLimit! == (85, 0))
+write("n.json", #"{"session_id":"x; rm -rf ~","rate_limits":{"five_hour":{"used_percentage":90,"resets_at":4102444800},"seven_day":{"used_percentage":86,"resets_at":4102444900}}}"#)
+let n = ClaudeStatus.load(home.appendingPathComponent("n.json"))!
+assert(n.nearLimit! == (90, 4102444800) && n.sessionId == nil)
+// a window whose reset already passed is not near its limit; the other window still counts
+write("n.json", #"{"rate_limits":{"five_hour":{"used_percentage":90,"resets_at":5},"seven_day":{"used_percentage":86,"resets_at":4102444900}}}"#)
+assert(ClaudeStatus.load(home.appendingPathComponent("n.json"))!.nearLimit! == (86, 4102444900))
+write("n.json", #"{"rate_limits":{"five_hour":{"used_percentage":84}}}"#)
+assert(ClaudeStatus.load(home.appendingPathComponent("n.json"))!.nearLimit == nil)
+// second account: flip between config dirs; email read from each dir's own .claude.json
+let main = ClaudeBridge.mainConfigDir, second = ClaudeBridge.secondConfigDir
+assert(ClaudeBridge.otherConfigDir(of: main + "/projects/-p/a.jsonl") == second)
+assert(ClaudeBridge.otherConfigDir(of: second + "/projects/-p/a.jsonl") == main)
+assert(ClaudeBridge.otherConfigDir(of: "/etc/passwd") == nil)
+assert(ClaudeBridge.email(configDir: second) == nil)
+write(".claude-2/.claude.json", #"{"oauthAccount":{"emailAddress":"b@x"}}"#)
+write(".claude.json", #"{"oauthAccount":{"emailAddress":"a@x"}}"#)
+assert(ClaudeBridge.email(configDir: second) == "b@x" && ClaudeBridge.email(configDir: main) == "a@x")
 // marketplace: name matches before description matches
 let all = Market.all()
 assert(all.count == 2, "market \(all.count)")
@@ -59,3 +78,39 @@ write(".okiterm/state/old.json", "{}"); write(".okiterm/state/last.json", "{}")
 ClaudeBridge.install()
 assert(try! fm.contentsOfDirectory(atPath: ClaudeBridge.stateDir.path) == ["last.json"])
 print("checks ok")
+
+precondition(shellEscape("/a b/Ekran (1)'.png") == "/a\\ b/Ekran\\ \\(1\\)\\'.png")
+precondition(shellEscape("x\ry\u{1B}[201~z") == "xy\\[201\\~z") // no Return or paste terminator
+print("shellEscape ok")
+
+// TODO.md: add into "## Açık", toggle, remove; other lines untouched
+let todoProj = home.appendingPathComponent("todo")
+try! fm.createDirectory(at: todoProj, withIntermediateDirectories: true)
+try! TodoFile.add("ilk", to: todoProj) // no file yet: creates one
+assert(TodoFile.load(todoProj).map(\.text) == ["ilk"])
+try! "# x\n\n## Açık\n- [ ] a\n\n## Bitti\n- [x] b\n".write(to: TodoFile.url(todoProj), atomically: true, encoding: .utf8)
+try! TodoFile.add("yeni şey", to: todoProj)
+var todos = TodoFile.load(todoProj)
+assert(todos.map(\.text) == ["a", "yeni şey", "b"] && todos.map(\.done) == [false, false, true], "\(todos)")
+try! TodoFile.toggle(todos[0], in: todoProj)
+try! TodoFile.toggle(todos[2], in: todoProj)
+try! TodoFile.remove(todos[1], in: todoProj)
+assert(try! String(contentsOf: TodoFile.url(todoProj), encoding: .utf8) == "# x\n\n## Açık\n- [x] a\n\n## Bitti\n- [ ] b\n")
+assert((try? TodoFile.remove(todos[1], in: todoProj)) == nil) // stale line: refused
+print("todo ok")
+
+// [Image #N] under a click
+assert(imageRef(in: "> see [Image #2] ok", at: 6) == 2)
+assert(imageRef(in: "> see [Image #2] ok", at: 15) == 2)
+assert(imageRef(in: "> see [Image #2] ok", at: 16) == nil)
+assert(imageRef(in: "[Image #1][Image #12]", at: 12) == 12)
+assert(imageRef(in: "short", at: 99) == nil)
+print("imageRef ok")
+
+// model labels / display-name matching
+assert(modelLabel("claude-opus-4-5") == "opus 4.5" && modelLabel("claude-fable-5") == "fable 5")
+assert(modelID(displayName: "Opus 5.5") == "claude-opus-5-5")
+assert(modelID(displayName: "Claude Fable 5 (1M context)") == "claude-fable-5")
+assert(modelID(displayName: "Sonnet 4.6") == "claude-sonnet-4-6")
+assert(modelID(displayName: "GPT") == nil)
+print("models ok")

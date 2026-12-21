@@ -1,0 +1,218 @@
+import AppKit
+import SwiftTerm
+
+/// Terminal that accepts dropped files and images: their paths are pasted at the prompt,
+/// which is also how claude attaches an image.
+final class DropTerminal: LocalProcessTerminalView {
+    private static let imageTypes: [NSPasteboard.PasteboardType] = [.png, .tiff]
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        registerForDraggedTypes([.fileURL] + Self.imageTypes
+            + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) })
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        // All tabs are stacked and AppKit ignores SwiftUI's opacity, so a hidden tab may
+        // receive the drop: always paste into the visible one.
+        guard let term = Tabs.shared.current?.term as? DropTerminal else { return false }
+        let board = sender.draggingPasteboard
+        // ponytail: drops/ is never emptied; prune old files at launch if it ever grows large.
+        let drops = ClaudeBridge.dir.appendingPathComponent("drops")
+        try? FileManager.default.createDirectory(at: drops, withIntermediateDirectories: true)
+
+        let urls = board.readObjects(forClasses: [NSURL.self],
+                                     options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        if !urls.isEmpty {
+            term.pastePaths(urls.map { Self.keep($0, in: drops) })
+        } else if let promises = board.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver],
+                  !promises.isEmpty {
+            // e.g. the floating screenshot thumbnail: the file doesn't exist until we ask for it.
+            for promise in promises {
+                promise.receivePromisedFiles(atDestination: drops, operationQueue: .main) { url, error in
+                    MainActor.assumeIsolated {
+                        if error == nil { term.pastePaths([url]) } else { NSSound.beep() }
+                    }
+                }
+            }
+        } else if let image = NSImage(pasteboard: board), let tiff = image.tiffRepresentation,
+                  let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            // Bare image data (dragged from a browser or preview): needs a file to have a path.
+            let url = drops.appendingPathComponent("\(UUID().uuidString).png")
+            guard (try? png.write(to: url)) != nil else { return false }
+            term.pastePaths([url])
+        } else {
+            return false
+        }
+        window?.makeFirstResponder(term)
+        return true
+    }
+
+    /// Files in a temporary folder (screenshot previews) vanish soon after the drag: copy them.
+    private static func keep(_ url: URL, in folder: URL) -> URL {
+        guard url.path.contains("/TemporaryItems/") else { return url }
+        let copy = folder.appendingPathComponent("\(UUID().uuidString.prefix(8))-\(url.lastPathComponent)")
+        return (try? FileManager.default.copyItem(at: url, to: copy)) == nil ? url : copy
+    }
+
+    private func pastePaths(_ urls: [URL]) {
+        var text = urls.map { shellEscape($0.path) }.joined(separator: " ") + " "
+        if terminalStateSnapshot().bracketedPasteMode { text = "\u{1B}[200~\(text)\u{1B}[201~" }
+        send(txt: text)
+        rememberImages(urls)
+    }
+
+    // MARK: Clickable [Image #N]
+
+    /// Images dropped into this tab, in order: claude names them `[Image #1]`, `[Image #2]`…
+    // ponytail: claude also counts ⌃V pastes and restarts at #1 per session, which this list
+    // doesn't see; then a click opens the wrong (or no) image. Read claude's transcript if that bites.
+    private var images: [URL] = []
+    private var hookQueued = false
+    private let smoothCaret = SmoothCaret()
+
+    private func rememberImages(_ urls: [URL]) {
+        images += urls.filter { NSImage(contentsOf: $0) != nil }
+    }
+
+    /// A plain click on `[Image #N]` (or its thumbnail) opens that image in a modal; anything else is the terminal's.
+    override func mouseDown(with event: NSEvent) {
+        guard event.clickCount == 1, event.modifierFlags.intersection([.shift, .option, .command]).isEmpty,
+              let url = image(at: convert(event.locationInWindow, from: nil))
+        else { return super.mouseDown(with: event) }
+        guard let window, let content = window.contentView, let image = NSImage(contentsOf: url) else { return }
+        let modal = ImageModal(image: image, frame: content.bounds)
+        content.addSubview(modal)
+        window.makeFirstResponder(modal)
+    }
+
+    // MARK: Thumbnails over `[Image #N]`
+
+    private var thumbs: [NSView] = []
+
+    private var cellSize: CGSize {
+        CGSize(width: ("W" as NSString).size(withAttributes: [.font: font]).width, height: caretFrame.height)
+    }
+
+    /// Covers each visible `[Image #N]` with a small square of the image and its number.
+    // ponytail: rebuilt on every output burst; fine for a handful of images, reuse views if it ever shows in profiles.
+    private func layoutThumbs() {
+        thumbs.forEach { $0.removeFromSuperview() }
+        thumbs = []
+        let cell = cellSize
+        guard !images.isEmpty, cell.width > 0, cell.height > 0 else { return }
+        for (r, row) in terminalStateSnapshot().visibleRows.enumerated() {
+            let widths = row.cellWidths.filter { $0 > 0 }
+            let text = row.text
+            for match in text.matches(of: #/\[Image #(\d+)\]/#) {
+                guard let n = Int(match.output.1), images.indices.contains(n - 1),
+                      let image = NSImage(contentsOf: images[n - 1]) else { continue }
+                let lo = text.distance(from: text.startIndex, to: match.range.lowerBound)
+                let hi = text.distance(from: text.startIndex, to: match.range.upperBound)
+                let col = widths.prefix(lo).reduce(0, +), span = widths[lo..<min(hi, widths.count)].reduce(0, +)
+                let frame = CGRect(x: CGFloat(col) * cell.width, y: bounds.height - CGFloat(r + 1) * cell.height,
+                                   width: CGFloat(span) * cell.width, height: cell.height)
+                let thumb = Self.thumb(image, number: n, frame: frame, font: font)
+                addSubview(thumb)
+                thumbs.append(thumb)
+            }
+        }
+    }
+
+    private static func thumb(_ image: NSImage, number: Int, frame: CGRect, font: NSFont) -> NSView {
+        let box = NSView(frame: frame)
+        box.wantsLayer = true
+        box.layer?.backgroundColor = NSColor.black.cgColor
+        let side = frame.height - 2
+        let square = CALayer()
+        square.frame = CGRect(x: 1, y: 1, width: side, height: side)
+        square.contents = image
+        square.contentsGravity = .resizeAspectFill
+        square.masksToBounds = true
+        square.cornerRadius = 3
+        box.layer?.addSublayer(square)
+        let label = NSTextField(labelWithString: "#\(number)")
+        label.font = font
+        label.textColor = NSColor(hex: 0x3DA9FF)
+        label.sizeToFit()
+        label.frame.origin = CGPoint(x: side + 5, y: (frame.height - label.frame.height) / 2)
+        box.addSubview(label)
+        return box
+    }
+
+    private func image(at point: CGPoint) -> URL? {
+        let cell = cellSize
+        guard !images.isEmpty, cell.width > 0, cell.height > 0 else { return nil }
+        let rows = terminalStateSnapshot().visibleRows
+        let r = Int((bounds.height - point.y) / cell.height), col = Int(point.x / cell.width)
+        guard rows.indices.contains(r) else { return nil }
+        // Column → character: wide characters take 2 cells (cellWidths has a 0 for the second).
+        let widths = rows[r].cellWidths.filter { $0 > 0 }
+        var index = 0, x = 0
+        while index < widths.count, x + widths[index] <= col { x += widths[index]; index += 1 }
+        guard let n = imageRef(in: rows[r].text, at: index), images.indices.contains(n - 1) else { return nil }
+        return images[n - 1]
+    }
+
+    private func hookCaret() {
+        hookQueued = false
+        smoothCaret.attach(to: self)
+        layoutThumbs()
+    }
+
+    /// Delegate callbacks can arrive while SwiftTerm holds the terminal lock: hook the caret
+    /// on the next main-loop turn, once per burst of output.
+    private func queueHookCaret() {
+        guard !hookQueued else { return }
+        hookQueued = true
+        DispatchQueue.main.async { [weak self] in self?.hookCaret() }
+    }
+
+    override func rangeChanged(source: TerminalView, startY: Int, endY: Int) {
+        super.rangeChanged(source: source, startY: startY, endY: endY)
+        queueHookCaret()
+    }
+
+    override func scrolled(source: TerminalView, position: Double) {
+        super.scrolled(source: source, position: position)
+        queueHookCaret()
+    }
+
+    override func layout() {
+        super.layout()
+        queueHookCaret()
+    }
+}
+
+/// Image over the window, dimmed behind; a click anywhere or esc closes it.
+final class ImageModal: NSView {
+    init(image: NSImage, frame: CGRect) {
+        super.init(frame: frame)
+        autoresizingMask = [.width, .height]
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.75).cgColor
+        let view = NSImageView(image: image)
+        view.imageScaling = .scaleProportionallyDown
+        view.frame = bounds.insetBy(dx: bounds.width * 0.08, dy: bounds.height * 0.08)
+        view.autoresizingMask = [.width, .height]
+        addSubview(view)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var acceptsFirstResponder: Bool { true }
+    override func mouseDown(with event: NSEvent) { close() }
+    override func cancelOperation(_ sender: Any?) { close() } // esc
+    override func keyDown(with event: NSEvent) { if event.keyCode == 53 { close() } }
+
+    private func close() {
+        let window = window
+        removeFromSuperview()
+        window?.makeFirstResponder(Tabs.shared.current?.term)
+    }
+}

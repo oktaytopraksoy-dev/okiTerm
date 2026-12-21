@@ -4,8 +4,8 @@ import SwiftTerm
 import SwiftUI
 import UserNotifications
 
-// Model aliases understood by `claude --model` and `/model`.
-let models = ["fable", "opus", "sonnet", "haiku"]
+// `claude --effort` / `/effort` levels.
+let efforts = ["low", "medium", "high", "xhigh", "max"]
 
 @main
 struct OkiTermApp: App {
@@ -17,11 +17,19 @@ struct OkiTermApp: App {
             ContentView(tabs: .shared)
                 .frame(minWidth: 700, minHeight: 400)
         }
+        // No title bar/toolbar: the tab bar is the top of the window, drawn like the rest (TUI text).
+        .windowStyle(.hiddenTitleBar)
         .commands {
+            // Settings is a modal inside the main window, not a separate window. Its key (⌘, by
+            // default, rebindable) is handled by the monitor, like every other shortcut.
+            CommandGroup(replacing: .appSettings) {
+                Button("Ayarlar…") { Tabs.shared.showSettings.toggle() }
+                    .keyboardShortcut(",") // by character, for layouts where "," is not keyCode 43 (Turkish Q); the monitor eats keyCode 43 first
+            }
             // Same actions as the shortcuts, for discovery and mouse use. No key equivalents here:
             // keys are handled (and rebound) by AppDelegate's monitor, a menu copy would go stale.
             CommandMenu("Eylemler") {
-                ForEach(["sekmeler", "panel", "claude", "görünüm"], id: \.self) { group in
+                ForEach(Action.groups.filter { $0 != "düzenleme" }, id: \.self) { group in
                     Section(group) {
                         ForEach(Action.allCases.filter { $0.group == group }, id: \.self) { action in
                             Button(action.title) {
@@ -33,7 +41,6 @@ struct OkiTermApp: App {
                 }
             }
         }
-        Settings { KeyboardSettings() }
     }
 }
 
@@ -89,13 +96,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // Settings window is waiting for a new shortcut: this key press is it.
         if keymap.recording != nil { keymap.record(event); return true }
 
-        // Shortcuts only act in the terminal window (⌘W in Settings must close Settings).
+        // Shortcuts only act in the terminal window (open panels and confirm dialogs keep their keys).
         guard let window = event.window, window === tabs.current?.term.window else { return false }
+
+        // Settings modal: esc closes it, arrows/⏎/⌫ edit rows; plain keys must not reach the shell.
+        if tabs.showSettings {
+            if event.keyCode == 53 { tabs.showSettings = false; return true }
+            if !event.modifierFlags.contains(.command) { keymap.key(event); return true }
+        }
         let term = window.firstResponder as? LocalProcessTerminalView
-        if panel.focused && term != nil { panel.focused = false } // a click moved focus back
+        if panel.focused && term != nil { panel.focused = false; panel.adding = false } // a click moved focus back
 
         if let action = keymap.action(for: event), perform(action, term: term) { return true }
         if panel.focused && panel.key(event) { return true }
+
+        // ⌘A: select only the line being typed, not the whole scrollback.
+        if event.keyCode == 0, event.modifierFlags.intersection(Shortcut.relevant) == .command, let term {
+            selectInput(term)
+            return true
+        }
 
         // ⌘1…⌘9: jump to tab (fixed, keycodes of the number row).
         let digits: [UInt16: Int] = [18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9]
@@ -104,6 +123,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             return true
         }
         return false
+    }
+
+    /// Selects the text after the prompt on the cursor's row (shell `% `/`$ `, claude `> `/`❯ `).
+    // ponytail: one row only; a wrapped/multi-line input selects its cursor row. OSC 133 marks
+    // would fix the shell side, claude's input box has none.
+    @MainActor
+    static func selectInput(_ term: LocalProcessTerminalView) {
+        let snap = term.terminalStateSnapshot()
+        guard let line = snap.visibleRows.first(where: { $0.row == snap.cursor.row }),
+              let (start, end) = inputRange(Array(line.text)) else { return NSSound.beep() }
+        let cols = line.cellWidths.indices.filter { line.cellWidths[$0] != 0 } // char index → column
+        guard end < cols.count else { return NSSound.beep() }
+        let row = snap.viewportRow + snap.cursor.row // ponytail: assumes the view isn't scrolled up
+        term.setSelectionRange(start: Position(col: cols[start], row: row),
+                               end: Position(col: cols[end] + line.cellWidths[cols[end]], row: row))
+    }
+
+    /// Columns of the typed text on a row: after the first prompt marker, box borders trimmed.
+    static func inputRange(_ chars: [Character]) -> (Int, Int)? {
+        let text = String(chars)
+        let markers = ["❯ ", "> ", "% ", "$ ", "# ", "➜ "]
+        let afterPrompt = markers.compactMap { text.range(of: $0) }.min { $0.lowerBound < $1.lowerBound }
+            .map { text.distance(from: text.startIndex, to: $0.upperBound) } ?? 0
+        let blank: (Character) -> Bool = { $0 == " " || $0 == "│" || $0 == "\u{0}" }
+        guard let start = chars.indices.dropFirst(afterPrompt).first(where: { !blank(chars[$0]) }),
+              let end = chars.indices.last(where: { !blank(chars[$0]) }) else { return nil }
+        return (start, end)
     }
 
     /// Returns false when the action doesn't apply right now, so the key goes on to its usual target.
@@ -121,22 +167,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         case .closeTab: tabs.closeCurrent()
         case .nextTab: tabs.step(1)
         case .prevTab: tabs.step(-1)
-        case .focusPanel: panel.focus()
+        case .focusPanel: panel.focus(.panel)
+        case .toggleTodo: panel.toggleTodo()
+        case .settings: tabs.showSettings.toggle()
         case .focusTerminal: if panel.focused { panel.unfocus() }
         case .togglePanel, .toggleEye:
             let key = action == .togglePanel ? "showPanel" : "showEye" // same keys as the @AppStorage
             let d = UserDefaults.standard
             d.set(!(d.object(forKey: key) as? Bool ?? true), forKey: key)
-        case .startClaude: tabs.current?.startClaude()
-        case .openFolder: tabs.current?.openFolder()
+        case .startClaude: tabs.startClaude()
+        case .openFolder: tabs.openFolder()
         case .fontBigger: Theme.zoom(1, terms: tabs.sessions.map(\.term))
         case .fontSmaller: Theme.zoom(-1, terms: tabs.sessions.map(\.term))
         case .fontReset: Theme.zoom(nil, terms: tabs.sessions.map(\.term))
         case .find:
-            // SwiftTerm's own find bar (next/prev, case, regex) opens from a Find menu item's tag.
-            let item = NSMenuItem()
-            item.tag = Int(NSFindPanelAction.showFindPanel.rawValue)
-            tabs.current?.term.performFindPanelAction(item)
+            if tabs.showFind { tabs.current?.term.clearSearch() } // ⌘F again closes, like esc
+            tabs.showFind.toggle()
+            if tabs.showFind { panel.focused = false; panel.searching = false; panel.adding = false }
         case .clearScreen:
             // Like Terminal.app: drop scrollback, then Ctrl+L so the shell/claude redraws clean.
             guard let term = tabs.current?.term else { return false }
@@ -158,6 +205,8 @@ final class Tabs: ObservableObject {
     @Published private(set) var sessions: [Session] = []
     @Published private(set) var selected: Session.ID?
     @Published private(set) var account: ClaudeStatus? // newest status from any tab (usage limits)
+    @Published var showSettings = false
+    @Published var showFind = false
 
     var current: Session? { sessions.first { $0.id == selected } }
 
@@ -173,10 +222,28 @@ final class Tabs: ObservableObject {
             MainActor.assumeIsolated {
                 let tabs = Tabs.shared
                 tabs.account = ClaudeStatus.load(ClaudeBridge.lastStatusURL)
-                let before = tabs.sessions.map(\.project)
-                for s in tabs.sessions { s.poll(focused: NSApp.isActive && s.id == tabs.selected) }
-                if tabs.sessions.map(\.project) != before { tabs.objectWillChange.send() } // regroup tab bar
+                tabs.offerCodexIfNearLimit()
+                let before = tabs.sessions.map { "\($0.project?.path ?? "")|\($0.model)" }
+                for s in tabs.sessions {
+                    let project = s.project
+                    s.poll(focused: NSApp.isActive && s.id == tabs.selected)
+                    if s.project != project { tabs.regroup(s) }
+                }
+                // regroup tab bar / refresh model picker
+                if tabs.sessions.map({ "\($0.project?.path ?? "")|\($0.model)" }) != before { tabs.objectWillChange.send() }
             }
+        }
+    }
+
+    /// A tab that moved into a project open in other tabs jumps next to them, so the bar groups it.
+    func regroup(_ moved: Session) {
+        guard let project = moved.project,
+              let anchor = sessions.lastIndex(where: { $0 !== moved && $0.project == project }),
+              let from = sessions.firstIndex(where: { $0 === moved }),
+              from != anchor + 1 else { return }
+        withAnimation(.snappy(duration: 0.2)) {
+            sessions.remove(at: from)
+            sessions.insert(moved, at: from < anchor ? anchor : anchor + 1)
         }
     }
 
@@ -186,6 +253,76 @@ final class Tabs: ObservableObject {
         let index = sessions.firstIndex { $0.id == selected }.map { $0 + 1 } ?? sessions.count
         withAnimation(.snappy(duration: 0.2)) { sessions.insert(session, at: index) }
         select(session.id)
+    }
+
+    /// At the shell prompt cd's there; inside claude (where cd would be sent as a prompt) opens a new tab there.
+    func openFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        guard let session = current, panel.runModal() == .OK, let url = panel.url else { return }
+        if session.claudeRunning { return add(directory: url.path) }
+        session.send("cd '" + url.path.replacingOccurrences(of: "'", with: "'\\''") + "'\r")
+    }
+
+    /// Starts claude here, or in a new tab in the same folder if this one already runs it.
+    func startClaude() {
+        if current?.claudeRunning == true { add() }
+        current?.startClaude()
+    }
+
+    /// Claude limit near: new tab in the last Claude session's folder, which summarizes that session
+    /// and starts OpenAI's Codex CLI with the summary (see ClaudeBridge handoff.sh).
+    func startCodex() {
+        let s = account
+        add(directory: s?.cwd)
+        // PTY buffers the line until the shell prompt is up.
+        let dir = ClaudeBridge.configDir(of: s?.transcriptPath)
+        current?.send(s?.sessionId.map { "sh \(shellEscape(ClaudeBridge.handoffScript)) \($0) \(shellEscape(dir))\r" } ?? "codex\r")
+    }
+
+    /// Config dir of the account the last Claude session did NOT run on, if that account is logged in.
+    var otherAccount: (dir: String, email: String)? {
+        guard let t = account?.transcriptPath, let dir = ClaudeBridge.otherConfigDir(of: t),
+              let email = ClaudeBridge.email(configDir: dir) else { return nil }
+        return (dir, email)
+    }
+
+    /// New tab resuming the last Claude session, whole context included, on the other account.
+    func continueOnOtherAccount() {
+        guard let t = account?.transcriptPath, FileManager.default.fileExists(atPath: t),
+              let other = otherAccount else { return NSSound.beep() }
+        add(directory: account?.cwd)
+        current?.send("sh \(shellEscape(ClaudeBridge.switchScript)) \(shellEscape(t)) \(shellEscape(other.dir))\r")
+    }
+
+    /// New tab running claude on the second account; first run asks to log in (or type /login).
+    func loginSecondAccount() {
+        add()
+        current?.send("CLAUDE_CONFIG_DIR=\(shellEscape(ClaudeBridge.secondConfigDir)) claude\r")
+    }
+
+    /// Asks once per usage window (keyed by its reset time) when it passes 85%.
+    private func offerCodexIfNearLimit() {
+        guard let near = account?.nearLimit,
+              UserDefaults.standard.object(forKey: "codexOffered") as? Double != near.reset else { return }
+        UserDefaults.standard.set(near.reset, forKey: "codexOffered")
+        DispatchQueue.main.async { [self] in // not inside the timer callback
+            let other = otherAccount
+            let alert = NSAlert()
+            alert.messageText = "Claude kullanımı %\(Int(near.percent))"
+            alert.informativeText = (other.map { "Oturum tüm bağlamıyla \($0.email) hesabında sürdürülebilir, " } ?? "")
+                + "ya da özetlenip yeni sekmede Codex'e aktarılabilir."
+            if let other { alert.addButton(withTitle: "\(other.email) ile devam et") }
+            alert.addButton(withTitle: "Codex'e geç")
+            alert.addButton(withTitle: "Sonra")
+            let picked = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+            switch (other != nil, picked) {
+            case (true, 0): continueOnOtherAccount()
+            case (true, 1), (false, 0): startCodex()
+            default: break
+            }
+        }
     }
 
     /// Called on quit; shells are still alive, so each tab's folder is known.
@@ -216,12 +353,7 @@ final class Tabs: ObservableObject {
 
     /// Asks before killing a running claude session. True = go ahead.
     func confirm(_ message: String) -> Bool {
-        let alert = NSAlert()
-        alert.messageText = message
-        alert.informativeText = "Claude oturumu sonlanır, yarım kalan iş kaybolur."
-        alert.addButton(withTitle: "Kapat")
-        alert.addButton(withTitle: "Vazgeç")
-        return alert.runModal() == .alertFirstButtonReturn
+        termConfirm(message, detail: "Claude oturumu sonlanır, yarım kalan iş kaybolur.", ok: "Kapat")
     }
 
     func select(_ id: Session.ID) {
@@ -232,7 +364,7 @@ final class Tabs: ObservableObject {
             term.window?.makeFirstResponder(term)
             // Black title bar to match the terminal. ponytail: set here since select() always runs
             // once the window exists; idempotent.
-            term.window?.backgroundColor = .black
+            term.window?.backgroundColor = Theme.background
             term.window?.titlebarAppearsTransparent = true
         }
     }
@@ -252,12 +384,13 @@ final class Tabs: ObservableObject {
 @MainActor
 final class Session: ObservableObject, Identifiable {
     let id = UUID()
-    let term = LocalProcessTerminalView(frame: .zero)
+    let term: LocalProcessTerminalView = DropTerminal(frame: .zero)
     @Published var title = "zsh"
     @Published private(set) var status: ClaudeStatus?
     @Published private(set) var claudeActive = false // refreshed by poll(), drives the UI
     @Published private(set) var project: URL?          // project folder of the tab's current dir
     @Published private(set) var attention = false    // Claude finished or is waiting for you
+    @Published private(set) var folder: String?        // current dir, shown in the tab bar
     private let delegate = Delegate() // processDelegate is weak, keep it alive here
 
     init(directory: String? = nil, onExit: @escaping (Session) -> Void) {
@@ -317,11 +450,22 @@ final class Session: ObservableObject, Identifiable {
     var directory: String? { foregroundPid.flatMap(cwd(of:)) }
 
     /// This tab's model; new tabs start with the last one picked anywhere.
-    var model = UserDefaults.standard.string(forKey: "model") ?? "opus"
+    var model = UserDefaults.standard.string(forKey: "model").flatMap { models.contains($0) ? $0 : nil } ?? defaultModel
+    private var seenModel: String? // last model name claude reported, to spot a `/model` typed by hand
 
     func startClaude() {
         if claudeRunning { return NSSound.beep() }
-        send("claude --model \(model)\r") // the zsh `claude` wrapper adds okiTerm's --settings
+        let e = effort.map { " --effort \($0)" } ?? ""
+        send("claude --model \(model)\(e)\r") // the zsh `claude` wrapper adds okiTerm's --settings
+    }
+
+    /// nil = claude's default. Like the model, new tabs start with the last one picked.
+    var effort = UserDefaults.standard.string(forKey: "effort")
+
+    func switchEffort(_ effort: String) {
+        self.effort = effort
+        UserDefaults.standard.set(effort, forKey: "effort")
+        if claudeRunning { runSlash("/effort \(effort)") }
     }
 
     /// Inside a running claude session `/model x` switches in place.
@@ -343,8 +487,15 @@ final class Session: ObservableObject, Identifiable {
         if running != claudeActive { claudeActive = running }
         // Kept after claude exits, so the summary still shows the last session's numbers.
         status = ClaudeStatus.load(ClaudeBridge.statusURL(id))
+        // Only on a change claude reports, so a pick in the picker isn't undone before claude catches up.
+        if let name = status?.model, name != seenModel {
+            seenModel = name
+            if let id = modelID(displayName: name) { model = id }
+        }
 
-        let dir = (running ? status?.projectDir : nil) ?? foregroundPid.flatMap(cwd(of:))
+        let here = foregroundPid.flatMap(cwd(of:))
+        if here != folder { folder = here }
+        let dir = (running ? status?.projectDir : nil) ?? here
         let root = dir.map(projectRoot)
         if root != project { project = root }
 
@@ -359,16 +510,6 @@ final class Session: ObservableObject, Identifiable {
         )
     }
 
-    func openFolder() {
-        // cd only makes sense at the shell prompt; inside claude it would be sent as a prompt.
-        if claudeRunning { return NSSound.beep() }
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        let dir = "'" + url.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        send("cd \(dir)\r")
-    }
 
     final class Delegate: NSObject, LocalProcessTerminalViewDelegate {
         weak var session: Session?
@@ -401,11 +542,19 @@ struct ContentView: View {
     @AppStorage("showEye") private var showEye = true
     @AppStorage("eyeColor") private var eyeColor = 1
     @AppStorage("hideEyeInClaude") private var hideEyeInClaude = true
+    @ObservedObject private var panel = PanelModel.shared
 
     var body: some View {
         HStack(spacing: 0) {
+            if panel.showTodo, let current = tabs.current {
+                TodoPanel(session: current)
+                    .id(current.id)
+                    .transition(.move(edge: .leading))
+                Rectangle().fill(Ansi.line).frame(width: 1)
+            }
             VStack(spacing: 0) {
-                TabBar(tabs: tabs)
+                TabBar(tabs: tabs, showPanel: $showPanel)
+                    .zIndex(1) // model list drops over the terminal
                 // greg's live eye on its own strip, in place of the ~/.zshrc banner (skipped in okiTerm).
                 if eyeVisible {
                     HStack {
@@ -414,7 +563,7 @@ struct ContentView: View {
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
-                    .background(Color.black)
+                    .background(Ansi.bg)
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
                 ZStack {
@@ -426,6 +575,12 @@ struct ContentView: View {
                             .allowsHitTesting(active)
                     }
                 }
+                .overlay(alignment: .topTrailing) {
+                    if tabs.showFind, let term = tabs.current?.term {
+                        FindBar(term: term).id(ObjectIdentifier(term)).padding(10).transition(.move(edge: .top).combined(with: .opacity))
+                    }
+                }
+                .animation(.easeOut(duration: 0.15), value: tabs.showFind)
             }
             .animation(.snappy(duration: 0.25), value: eyeVisible)
             .clipped()
@@ -437,28 +592,21 @@ struct ContentView: View {
             }
         }
         .animation(.snappy(duration: 0.2), value: showPanel)
-        .fontDesign(.monospaced) // panel and tabs use the terminal's font family
-        .background(Color.black)
-        .preferredColorScheme(.dark)
-        .navigationTitle(tabs.current?.title ?? "okiTerm")
-        .toolbar {
-            ToolbarItemGroup {
-                Button("Klasör", systemImage: "folder") { tabs.current?.openFolder() }
-                // Shows and sets the current tab's model (each tab keeps its own).
-                Picker("Model", selection: Binding(
-                    get: { tabs.current?.model ?? "opus" },
-                    set: { new in tabs.current?.switchModel(new); tabs.objectWillChange.send() }
-                )) {
-                    ForEach(models, id: \.self) { Text($0.capitalized).tag($0) }
+        .animation(.snappy(duration: 0.2), value: panel.showTodo)
+        .overlay {
+            if tabs.showSettings {
+                ZStack {
+                    Color.black.opacity(0.6).onTapGesture { tabs.showSettings = false }
+                    KeyboardSettings().padding(24)
                 }
-                Button("Claude", systemImage: "sparkles") { tabs.current?.startClaude() }
-                    .help("Claude'u başlat (\(Keymap.shared.bindings[.startClaude]?.display ?? "—"))")
-                Button("Panel", systemImage: "sidebar.right") { showPanel.toggle() }
-                    .help("Sağ panel (\(Keymap.shared.bindings[.togglePanel]?.display ?? "—"))")
-                SettingsLink { Label("Kısayollar", systemImage: "keyboard") }
-                    .help("Kısayol ayarları (⌘,)")
+                .transition(.opacity)
             }
         }
+        .animation(.easeOut(duration: 0.15), value: tabs.showSettings)
+        .fontDesign(.monospaced) // panel and tabs use the terminal's font family
+        .background(Ansi.bg)
+        .preferredColorScheme(.dark)
+        .navigationTitle(tabs.current?.title ?? "okiTerm")
     }
 }
 
@@ -471,6 +619,8 @@ extension ContentView {
 
 struct TabBar: View {
     @ObservedObject var tabs: Tabs
+    @Binding var showPanel: Bool
+    @ObservedObject private var panel = PanelModel.shared
 
     /// Neighbouring tabs in the same project form one run; runs of 2+ are drawn as a group.
     fileprivate struct Run: Identifiable {
@@ -501,15 +651,125 @@ struct TabBar: View {
                 .padding(.horizontal, 4)
                 .animation(.snappy(duration: 0.2), value: runs.map(\.items.count))
             }
-            Text(" [+] ")
-                .foregroundStyle(Ansi.green)
-                .onTapGesture { tabs.add() }
-                .help("Yeni sekme (⌘T) · aynı klasörde açılır")
+            BarButton("+", Ansi.green, help: "Yeni sekme · aynı klasörde açılır", .newTab) { tabs.add() }
+                .padding(.leading, 4)
+            Spacer(minLength: 8) // empty bar space drags the window (no title bar)
+            if let session = tabs.current { FolderLabel(session: session) }
+            Spacer(minLength: 8)
+            // Shows and sets the current tab's model (each tab keeps its own).
+            ModelPicker(tabs: tabs)
+            BarButton("klasör", Ansi.text, help: "Klasör aç (claude içindeyken yeni sekmede)", .openFolder) { tabs.openFolder() }
+            BarButton("claude", Ansi.magenta, help: "Claude'u başlat (çalışıyorsa yeni sekmede)", .startClaude) { tabs.startClaude() }
+            BarButton("todo", panel.showTodo ? Ansi.red : Ansi.dim, help: "Todo çekmecesi", .toggleTodo) { panel.toggleTodo() }
+            BarButton("panel", showPanel ? Ansi.cyan : Ansi.dim, help: "Sağ panel", .togglePanel) { showPanel.toggle() }
+            BarButton("⚙", Ansi.text, help: "Ayarlar", .settings) { tabs.showSettings.toggle() }
+                .padding(.trailing, 6)
         }
         .font(Ansi.font)
+        .padding(.leading, 72) // traffic lights sit over the bar's left end
         .frame(height: 32)
-        .background(Color.black)
+        .background(Ansi.bg)
         .overlay(alignment: .bottom) { Rectangle().fill(Ansi.line).frame(height: 1) }
+    }
+}
+
+/// `[label]` text button in the tab bar; tooltip shows its current shortcut.
+private struct BarButton: View {
+    let label: String, color: SwiftUI.Color, help: String, action: Action, run: () -> Void
+    @State private var hover = false
+    init(_ label: String, _ color: SwiftUI.Color, help: String, _ action: Action, run: @escaping () -> Void) {
+        self.label = label; self.color = color; self.help = help; self.action = action; self.run = run
+    }
+    var body: some View {
+        Chip(text: label, color: color, hover: hover)
+            .padding(.leading, 4)
+            .contentShape(Rectangle())
+            .onHover { hover = $0 }
+            .onTapGesture(perform: run)
+            .help("\(help) (\(Keymap.shared.bindings[action]?.display ?? "—"))")
+    }
+}
+
+/// Model chip; click drops a TUI list (`▸ opus`) below it instead of a native menu.
+private struct ModelPicker: View {
+    @ObservedObject var tabs: Tabs
+    @State private var open = false
+    @State private var hover: String?
+
+    var body: some View {
+        let current = tabs.current?.model ?? defaultModel
+        let effort = tabs.current?.effort
+        Chip(text: "\(modelLabel(current))\(effort.map { "·\($0)" } ?? "") \(open ? "▴" : "▾")", color: Ansi.blue, hover: open)
+            .padding(.leading, 4)
+            .contentShape(Rectangle())
+            .onTapGesture { open.toggle() }
+            .help("Model ve effort (bu sekme)")
+            .overlay(alignment: .topLeading) {
+                if open {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(models, id: \.self) { m in
+                            row(m, label: modelLabel(m), picked: m == current) { tabs.current?.switchModel(m) }
+                        }
+                        Text("effort").foregroundStyle(Ansi.dim).padding(.horizontal, 8).padding(.top, 6)
+                        ForEach(efforts, id: \.self) { e in
+                            row(e, label: e, picked: e == effort) { tabs.current?.switchEffort(e) }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    .frame(width: 120)
+                    .background(Ansi.bg)
+                    .overlay(Rectangle().stroke(Ansi.blue.opacity(0.6), lineWidth: 1))
+                    .offset(x: 4, y: 28)
+                    .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.1), value: open)
+            .onExitCommand { open = false }
+    }
+
+    private func row(_ m: String, label: String, picked: Bool, pick: @escaping () -> Void) -> some View {
+        HStack(spacing: 0) {
+            Text(picked ? "▸ " : "  ").foregroundStyle(Ansi.blue)
+            Text(label).foregroundStyle(picked ? Ansi.blue : hover == m ? Ansi.white : Ansi.text)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(hover == m ? Ansi.blue.opacity(0.18) : .clear)
+        .contentShape(Rectangle())
+        .onHover { hover = $0 ? m : nil }
+        .onTapGesture {
+            pick()
+            tabs.objectWillChange.send()
+            open = false
+        }
+    }
+}
+
+/// Pill-shaped button face: tinted fill and outline in the button's color, brighter on hover.
+private struct Chip: View {
+    let text: String, color: SwiftUI.Color, hover: Bool
+    var body: some View {
+        Text(text)
+            .foregroundStyle(hover ? Ansi.white : color)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(RoundedRectangle(cornerRadius: 5).fill(color.opacity(hover ? 0.28 : 0.12)))
+            .overlay(RoundedRectangle(cornerRadius: 5).stroke(color.opacity(hover ? 0.9 : 0.45), lineWidth: 1))
+    }
+}
+
+/// Current tab's folder, home shortened to ~ (like the prompt). Truncates from the left when tight.
+private struct FolderLabel: View {
+    @ObservedObject var session: Session
+    var body: some View {
+        if let path = session.folder {
+            Text((path as NSString).abbreviatingWithTildeInPath)
+                .foregroundStyle(Ansi.dim)
+                .lineLimit(1)
+                .truncationMode(.head)
+                .help(path)
+        }
     }
 }
 

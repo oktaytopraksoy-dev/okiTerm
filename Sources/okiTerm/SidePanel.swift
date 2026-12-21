@@ -3,8 +3,18 @@ import SwiftUI
 /// Terminal palette colors for SwiftUI (same values the terminal uses, see Theme.palette).
 enum Ansi {
     private static func c(_ i: Int) -> Color { Color(nsColor: NSColor(hex: Theme.palette[i])) }
-    static let red = c(9), green = c(10), yellow = c(11), blue = c(12), magenta = c(13), cyan = c(14)
-    static let dim = c(8), text = c(7), white = c(15), line = Color(nsColor: NSColor(hex: 0x3A3A3A))
+    // Computed so a theme change shows up on the next redraw.
+    static var red: Color { c(9) }
+    static var green: Color { c(10) }
+    static var yellow: Color { c(11) }
+    static var blue: Color { c(12) }
+    static var magenta: Color { c(13) }
+    static var cyan: Color { c(14) }
+    static var dim: Color { c(8) }
+    static var text: Color { c(7) }
+    static var white: Color { c(15) }
+    static var bg: Color { Color(nsColor: Theme.background) }
+    static let line = Color(nsColor: NSColor(hex: 0x3A3A3A))
     static let font = Font(Theme.font)
 
     /// 16 vivid project colors, far enough apart to tell neighbours apart in the tab bar.
@@ -41,6 +51,12 @@ final class PanelModel: ObservableObject {
     static let shared = PanelModel()
 
     @Published var focused = false
+    /// Which keyboard-driven column has focus: the right panel or the left todo drawer.
+    enum Area { case panel, todo }
+    @Published private(set) var area = Area.panel
+    @Published var showTodo = UserDefaults.standard.bool(forKey: "showTodo") {
+        didSet { UserDefaults.standard.set(showTodo, forKey: "showTodo") }
+    }
     @Published var cursor: String?
     @Published private(set) var project: URL?
     @Published private(set) var skills: [Skill] = []
@@ -49,6 +65,10 @@ final class PanelModel: ObservableObject {
     @Published private(set) var user: [Skill] = []
     @Published var showLibrary = false
     @Published var showUser = false
+    @Published private(set) var todos: [Todo] = []
+    @Published var showDone = false
+    @Published var adding = false   // typing a new TODO item
+    @Published var draft = ""
     @Published var query = ""
     @Published var searching = false
     @Published private(set) var note: (text: String, ok: Bool)?
@@ -56,7 +76,11 @@ final class PanelModel: ObservableObject {
     weak var session: Session?
     private var market = Market.all()
 
-    var results: [MarketPlugin] { Array(Market.search(market, query).prefix(8)) }
+    // Empty query lists the whole marketplace: show a taste. A search shows every hit (panel scrolls).
+    var results: [MarketPlugin] {
+        let hits = Market.search(market, query)
+        return query.trimmingCharacters(in: .whitespaces).isEmpty ? Array(hits.prefix(8)) : hits
+    }
     var resultCount: Int { Market.search(market, query).count }
     var installed: Set<String> { Set(plugins.map(\.id)) }
 
@@ -75,6 +99,8 @@ final class PanelModel: ObservableObject {
         let p = Skills.plugins(for: project)
         if p != plugins { plugins = p }
         if user.isEmpty { user = Skills.user() }
+        let t = TodoFile.load(project)
+        if t != todos { todos = t }
     }
 
     // MARK: Items, in on-screen order
@@ -91,6 +117,21 @@ final class PanelModel: ObservableObject {
             out.append(Item(id: "compact") { session.runSlash("/compact") })
         }
         guard let project else { return out }
+        out.append(Item(id: "todo:add") { [unowned self] in
+            if !focused || area != .todo { focus(.todo) }
+            cursor = "todo:add"
+            adding = true
+        })
+        let todoItem = { [unowned self] (todo: Todo) in
+            Item(id: "todo:\(todo.line)",
+                 action: { [unowned self] in run { try TodoFile.toggle(todo, in: project) } },
+                 delete: { [unowned self] in run { try TodoFile.remove(todo, in: project) } })
+        }
+        out += todos.filter { !$0.done }.map(todoItem)
+        if todos.contains(where: \.done) {
+            out.append(Item(id: "todo:done") { [unowned self] in showDone.toggle() })
+            if showDone { out += todos.filter(\.done).map(todoItem) }
+        }
         out.append(Item(id: "create") { [unowned self] in createSkill() })
         for skill in skills {
             out.append(Item(id: "skill:\(skill.id)",
@@ -116,6 +157,12 @@ final class PanelModel: ObservableObject {
         return out
     }
 
+    private func addTodo() {
+        guard let project, !draft.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        run { try TodoFile.add(draft, to: project) }
+        draft = ""
+    }
+
     // MARK: Actions
 
     private func run(_ action: () throws -> Void) {
@@ -124,12 +171,9 @@ final class PanelModel: ObservableObject {
     }
 
     private func trash(_ skill: Skill) {
-        let alert = NSAlert()
-        alert.messageText = "\(skill.name) çöp kutusuna taşınsın mı?"
-        alert.informativeText = skill.url.path
-        alert.addButton(withTitle: "Çöpe taşı")
-        alert.addButton(withTitle: "Vazgeç")
-        if alert.runModal() == .alertFirstButtonReturn { run { try Skills.trash(skill) } }
+        if termConfirm("\(skill.name) çöp kutusuna taşınsın mı?", detail: skill.url.path, ok: "Çöpe taşı") {
+            run { try Skills.trash(skill) }
+        }
     }
 
     /// Hands off to Claude: types a skill-creator request into claude's input, without sending it.
@@ -145,12 +189,9 @@ final class PanelModel: ObservableObject {
     private func install(_ plugin: MarketPlugin) {
         guard let project, installing == nil else { return }
         if installed.contains(plugin.id) { note = ("\(plugin.name) zaten kurulu", true); return }
-        let alert = NSAlert()
-        alert.messageText = "\(plugin.name) bu projeye kurulsun mu?"
-        alert.informativeText = "\(plugin.id)\n\(project.path)\n\nPlugin'ler bilgisayarında kod çalıştırabilir; güvendiğin kaynaklardan kur."
-        alert.addButton(withTitle: "Kur")
-        alert.addButton(withTitle: "Vazgeç")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard termConfirm("\(plugin.name) bu projeye kurulsun mu?",
+                          detail: "\(plugin.id)\n\(project.path)\n\nPlugin'ler bilgisayarında kod çalıştırabilir; güvendiğin kaynaklardan kur.",
+                          ok: "Kur") else { return }
         installing = plugin.id
         note = nil
         Market.install(plugin, project: project) { ok, output in
@@ -165,17 +206,33 @@ final class PanelModel: ObservableObject {
 
     // MARK: Focus + keys
 
-    func focus() {
+    func focus(_ area: Area) {
         guard project != nil else { return NSSound.beep() }
         market = Market.all() // pick up marketplaces added since launch; search only runs while focused
+        if area == .todo { showTodo = true }
+        if area != self.area { searching = false; adding = false }
+        self.area = area
         focused = true
-        if cursor == nil || !items.contains(where: { $0.id == cursor }) { cursor = items.first?.id }
+        if cursor == nil || !areaItems.contains(where: { $0.id == cursor }) { cursor = areaItems.first?.id }
         NSApp.keyWindow?.makeFirstResponder(nil) // terminal stops receiving keys
+    }
+
+    /// Todo shortcut: closed → open and focus it; open but elsewhere → focus it; focused → close.
+    func toggleTodo() {
+        if showTodo && focused && area == .todo {
+            showTodo = false
+            unfocus()
+        } else {
+            focus(.todo)
+            if project == nil { showTodo.toggle() } // no project: still lets the drawer open/close
+        }
     }
 
     func unfocus() {
         focused = false
         searching = false
+        adding = false
+        draft = ""
         if let id = Tabs.shared.selected { Tabs.shared.select(id) } // gives focus back to the terminal
     }
 
@@ -184,6 +241,18 @@ final class PanelModel: ObservableObject {
         let mods = event.modifierFlags.intersection([.command, .control, .option])
         if !mods.isEmpty { return false } // ⌘ shortcuts keep working
         let chars = event.characters ?? ""
+
+        if adding {
+            switch event.keyCode {
+            case 53: draft = ""; adding = false                 // esc: cancel
+            case 36: addTodo()                                  // enter: add, keep typing the next one
+            case 51: if !draft.isEmpty { draft.removeLast() }   // ⌫
+            default: if !chars.isEmpty, chars.unicodeScalars.allSatisfy({ $0.value >= 32 && $0.value != 127 && !(0xF700...0xF8FF).contains($0.value) }) {
+                draft += chars
+            }
+            }
+            return true
+        }
 
         if searching {
             switch event.keyCode {
@@ -204,8 +273,12 @@ final class PanelModel: ObservableObject {
         case 51, 117: current?.delete?()                        // ⌫, fn⌫
         case 53: unfocus()                                      // esc
         default:
-            // "/" or any letter starts a marketplace search.
-            if let c = chars.first, c == "/" || c.isLetter {
+            // In the todo drawer typing starts a new item; in the panel, a marketplace search.
+            if area == .todo, let c = chars.first, c.isLetter || c.isNumber {
+                cursor = "todo:add"
+                adding = true
+                draft = String(c)
+            } else if area == .panel, let c = chars.first, c == "/" || c.isLetter {
                 cursor = "search"
                 searching = true
                 query = c == "/" ? query : String(c)
@@ -216,8 +289,11 @@ final class PanelModel: ObservableObject {
 
     private var current: Item? { items.first { $0.id == cursor } }
 
+    /// Items of the focused column only: arrows never jump between the two.
+    private var areaItems: [Item] { items.filter { $0.id.hasPrefix("todo:") == (area == .todo) } }
+
     private func move(_ delta: Int) {
-        let list = items
+        let list = areaItems
         guard !list.isEmpty else { return }
         let i = list.firstIndex { $0.id == cursor } ?? -delta
         cursor = list[min(max(i + delta, 0), list.count - 1)].id
@@ -236,7 +312,7 @@ struct SidePanel: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    if model.focused {
+                    if model.focused && model.area == .panel {
                         Text("↑↓ gez · ⏎ seç · ⌫ sil · / ara · esc çık")
                             .foregroundStyle(Color.black).padding(.horizontal, 4).background(Ansi.cyan)
                     }
@@ -257,9 +333,9 @@ struct SidePanel: View {
             }
         }
         .frame(width: 340)
-        .background(Color.black)
+        .background(Ansi.bg)
         .overlay(alignment: .leading) {
-            Rectangle().fill(model.focused ? Ansi.cyan : .clear).frame(width: 2) // focus indicator
+            Rectangle().fill(model.focused && model.area == .panel ? Ansi.cyan : .clear).frame(width: 2) // focus indicator
         }
         .font(Ansi.font)
         .foregroundStyle(Ansi.text)
@@ -274,9 +350,30 @@ struct SidePanel: View {
     private var usage: some View {
         Box("kullanım", color: Ansi.cyan) {
             let s = tabs.account
+            let active = ClaudeBridge.configDir(of: s?.transcriptPath)
+            KeyValue("hesap", ClaudeBridge.email(configDir: active) ?? "giriş yok", Ansi.green)
             if s?.fiveHour == nil && s?.week == nil { Comment("ilk yanıttan sonra görünür") }
             if let five = s?.fiveHour { Gauge(label: "5s", percent: five, resetsAt: s?.fiveHourReset) }
             if let week = s?.week { Gauge(label: "7g", percent: week, resetsAt: s?.weekReset) }
+            let other = tabs.otherAccount
+            if s?.nearLimit != nil { // the alert asks once; these stay for "Sonra"
+                if let other {
+                    Text("limit yakın → \(other.email) ile devam ↗").foregroundStyle(Ansi.yellow).lineLimit(1)
+                        .contentShape(Rectangle())
+                        .onTapGesture { tabs.continueOnOtherAccount() }
+                }
+                Text("limit yakın → Codex'e aktar ↗").foregroundStyle(Ansi.yellow)
+                    .contentShape(Rectangle())
+                    .onTapGesture { tabs.startCodex() }
+            }
+            let otherDir = active == ClaudeBridge.mainConfigDir ? ClaudeBridge.secondConfigDir : ClaudeBridge.mainConfigDir
+            if let email = ClaudeBridge.email(configDir: otherDir) {
+                Comment("diğer: \(email)")
+            } else if otherDir == ClaudeBridge.secondConfigDir {
+                Text("diğer hesap: giriş yap ↗").foregroundStyle(Ansi.dim)
+                    .contentShape(Rectangle())
+                    .onTapGesture { tabs.loginSecondAccount() }
+            }
         }
     }
 
@@ -393,7 +490,7 @@ struct SidePanel: View {
                 .help(plugin.description)
             }
             if model.resultCount > model.results.count {
-                Comment("+\(model.resultCount - model.results.count) sonuç · aramayı daralt")
+                Comment("+\(model.resultCount - model.results.count) plugin · görmek için ara")
             }
         }
     }
@@ -403,6 +500,64 @@ struct SidePanel: View {
     private func duration(_ ms: Double) -> String {
         let m = Int(ms / 60000)
         return m >= 60 ? "\(m / 60)sa \(m % 60)dk" : "\(m)dk"
+    }
+}
+
+// MARK: - Todo drawer (left)
+
+/// The project's TODO.md, in a drawer that slides in from the left.
+struct TodoPanel: View {
+    @ObservedObject var session: Session
+    @ObservedObject private var model = PanelModel.shared
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if model.focused && model.area == .todo {
+                        Text("↑↓ gez · ⏎ işaretle · ⌫ sil · yaz: ekle · esc çık")
+                            .foregroundStyle(Color.black).padding(.horizontal, 4).background(Ansi.cyan)
+                    }
+                    Box("todo", color: Ansi.red) {
+                        if model.project == nil { Comment("proje klasörü yok") }
+                        NavRow(id: "todo:add") {
+                            HStack(spacing: 0) {
+                                Text("+ ").foregroundStyle(Ansi.cyan)
+                                if model.adding {
+                                    Text(model.draft).foregroundStyle(Ansi.white)
+                                    Text("█").foregroundStyle(Ansi.cyan)
+                                } else {
+                                    Text("ekle…").foregroundStyle(Ansi.dim)
+                                }
+                            }
+                        }
+                        .help("Yeni madde · ⏎ ekle · esc vazgeç")
+                        let open = model.todos.filter { !$0.done }, done = model.todos.filter(\.done)
+                        if model.todos.isEmpty { Comment("TODO.md boş · ilk madde dosyayı oluşturur") }
+                        ForEach(open) { TodoRow(todo: $0) }
+                        if !done.isEmpty {
+                            NavRow(id: "todo:done") { GroupHeader("bitti", count: done.count, open: model.showDone) }
+                            if model.showDone { ForEach(done) { TodoRow(todo: $0) } }
+                        }
+                    }
+                }
+                .padding(10)
+            }
+            .onChange(of: model.cursor) { _, id in
+                if let id, id.hasPrefix("todo:") { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) } }
+            }
+        }
+        .frame(width: 300)
+        .background(Ansi.bg)
+        .overlay(alignment: .trailing) {
+            Rectangle().fill(model.focused && model.area == .todo ? Ansi.cyan : .clear).frame(width: 2)
+        }
+        .font(Ansi.font)
+        .foregroundStyle(Ansi.text)
+        // Same data source as the right panel; either one keeps the model on this tab's project.
+        .onAppear { model.show(project: session.project, session: session) }
+        .onChange(of: session.project) { _, p in model.show(project: p, session: session) }
+        .onReceive(Timer.publish(every: 3, on: .main, in: .common).autoconnect()) { _ in model.reload() }
     }
 }
 
@@ -428,9 +583,34 @@ private struct NavRow<Content: View>: View {
         .id(id)
         .onHover { hover = $0 }
         .onTapGesture {
+            // Typing rows need the panel focused, or keys keep going to the terminal.
+            if id == "search" || id == "todo:add" { model.focus(id == "search" ? .panel : .todo) }
             model.cursor = id
             model.items.first { $0.id == id }?.action()
         }
+    }
+}
+
+/// `[ ] item` / `[x] item` (done ones dimmed and struck through); click toggles, ✕ deletes.
+private struct TodoRow: View {
+    let todo: Todo
+    @ObservedObject private var model = PanelModel.shared
+    @State private var hover = false
+
+    var body: some View {
+        NavRow(id: "todo:\(todo.line)") {
+            HStack(alignment: .top, spacing: 0) {
+                Text(todo.done ? "[x] " : "[ ] ").foregroundStyle(todo.done ? Ansi.green : Ansi.white)
+                Text(todo.text).foregroundStyle(todo.done ? Ansi.dim : Ansi.white)
+                    .strikethrough(todo.done, color: Ansi.dim)
+                    .lineLimit(3)
+                Spacer(minLength: 4)
+                Text("✕").foregroundStyle(hover ? Ansi.red : .clear)
+                    .onTapGesture { model.items.first { $0.id == "todo:\(todo.line)" }?.delete?() }
+            }
+        }
+        .onHover { hover = $0 }
+        .help(todo.text)
     }
 }
 
@@ -467,7 +647,7 @@ private struct GroupHeader: View {
 }
 
 /// A box with its title cut into the top border: ┌─ title ──────┐
-private struct Box<Content: View>: View {
+struct Box<Content: View>: View {
     let title: String
     let color: Color
     @ViewBuilder let content: Content
@@ -489,7 +669,7 @@ private struct Box<Content: View>: View {
                 Text(" \(title) ")
                     .foregroundStyle(color)
                     .bold()
-                    .background(Color.black)
+                    .background(Ansi.bg)
                     .offset(x: 8, y: -9)
             }
             .padding(.top, 8)

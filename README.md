@@ -2,10 +2,20 @@
 
 macOS terminal with a Claude Code side panel: usage limits, session cost/context, per-project
 skills and plugins, a marketplace search, and notifications when Claude finishes or waits.
+Near the usage limit it can continue the same session on a second Claude account, or hand off
+to Codex with a summary.
+
+The UI text is Turkish for now.
+
+## Requirements
+
+- macOS 14+
+- [Claude Code](https://claude.com/claude-code) (`claude` on your `PATH`)
+- Optional: [Codex CLI](https://github.com/openai/codex) for the Codex handoff
 
 ## Build
 
-Needs macOS 14+ and Swift 5.9+ (Xcode or Command Line Tools).
+Needs Swift 5.9+ (Xcode or Command Line Tools).
 
 ```sh
 ./build.sh        # builds okiTerm.app next to the script
@@ -14,6 +24,9 @@ Needs macOS 14+ and Swift 5.9+ (Xcode or Command Line Tools).
 
 Version comes from the latest git tag (`git tag v0.2.0`), build number from the commit count.
 Icon: `swift Icon/make-icon.swift` regenerates `Icon/AppIcon.icns`.
+
+The app is ad-hoc signed, not notarized. A build you made yourself opens normally; a downloaded
+copy is blocked by Gatekeeper until you run `xattr -cr okiTerm.app`.
 
 ## How it talks to Claude
 
@@ -40,3 +53,12 @@ Plugin toggles go to `.claude/settings.local.json`. Changes apply in a new Claud
 
 `Checks/run.sh` runs the self-checks in a throwaway `$HOME` (nothing on your machine is read or
 changed). `build.sh` runs them before every build.
+
+## Credits
+
+- [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) by Miguel de Icaza (MIT): terminal emulator
+- [greg](https://github.com/zak799/greg) by Zak (MIT): the eye renderer in `Sources/GregKit` is a Swift port
+
+## License
+
+MIT, see [LICENSE](LICENSE).

@@ -6,11 +6,16 @@ import SwiftUI
 /// Everything a shortcut can do. Raw values are the keys in ~/.okiterm/keybindings.json.
 enum Action: String, CaseIterable, Codable {
     case newTab, closeTab, nextTab, prevTab
-    case focusPanel, focusTerminal, togglePanel, toggleEye
+    case focusPanel, focusTerminal, togglePanel, toggleEye, toggleTodo
     case startClaude, openFolder
     case fontBigger, fontSmaller, fontReset
     case find, clearScreen
     case newline, deleteLine, lineStart, lineEnd
+    case settings
+
+    static let groups = ["sekmeler", "panel", "claude", "görünüm", "düzenleme"]
+    /// Settings rows, in on-screen order (arrow keys walk this list).
+    static let ordered = groups.flatMap { g in allCases.filter { $0.group == g } }
 
     var title: String {
         switch self {
@@ -22,6 +27,8 @@ enum Action: String, CaseIterable, Codable {
         case .focusTerminal: "Terminale dön"
         case .togglePanel: "Paneli aç/kapat"
         case .toggleEye: "Gözü (greg) aç/kapat"
+        case .toggleTodo: "Todo çekmecesi (aç/geç)"
+        case .settings: "Ayarlar (aç/kapat)"
         case .startClaude: "Claude'u başlat"
         case .openFolder: "Klasör aç"
         case .fontBigger: "Yazıyı büyüt"
@@ -39,9 +46,9 @@ enum Action: String, CaseIterable, Codable {
     var group: String {
         switch self {
         case .newTab, .closeTab, .nextTab, .prevTab: "sekmeler"
-        case .focusPanel, .focusTerminal, .togglePanel, .toggleEye: "panel"
+        case .focusPanel, .focusTerminal, .togglePanel, .toggleEye, .toggleTodo: "panel"
         case .startClaude, .openFolder: "claude"
-        case .fontBigger, .fontSmaller, .fontReset, .find, .clearScreen: "görünüm"
+        case .fontBigger, .fontSmaller, .fontReset, .find, .clearScreen, .settings: "görünüm"
         case .newline, .deleteLine, .lineStart, .lineEnd: "düzenleme"
         }
     }
@@ -122,6 +129,8 @@ final class Keymap: ObservableObject {
         .focusTerminal: Shortcut(33, .command, "["),
         .togglePanel: Shortcut(35, [.command, .shift], "p"),
         .toggleEye: Shortcut(14, [.command, .shift], "e"),
+        .toggleTodo: Shortcut(17, [.command, .shift], "t"),
+        .settings: Shortcut(43, .command, ","),
         .startClaude: Shortcut(40, [.command, .shift], "k"),
         .openFolder: Shortcut(31, [.command, .shift], "o"),
         // Turkish Q: "-" shrinks, the "*" key next to it grows (US: "=" and "-").
@@ -138,6 +147,7 @@ final class Keymap: ObservableObject {
 
     @Published private(set) var bindings: [Action: Shortcut]
     @Published var recording: Action?
+    @Published var cursor: Action? = Action.ordered.first // settings row under the arrow keys
     @Published private(set) var note: String?
 
     private init() {
@@ -183,6 +193,22 @@ final class Keymap: ObservableObject {
         }
     }
 
+    /// Settings modal keys: ↑↓ pick a row, ⏎/space start recording it, ⌫ unbinds it.
+    func key(_ event: NSEvent) {
+        let list = Action.ordered
+        let i = cursor.flatMap(list.firstIndex) ?? 0
+        switch event.keyCode {
+        case 126: cursor = list[max(i - 1, 0)]
+        case 125: cursor = list[min(i + 1, list.count - 1)]
+        case 36, 49: recording = list[i]
+        case 51, 117:
+            bindings[list[i]] = nil
+            note = "\(list[i].title): kısayol kaldırıldı"
+            save()
+        default: break
+        }
+    }
+
     func reset() {
         bindings = Self.defaults
         note = "Varsayılanlara dönüldü"
@@ -197,17 +223,23 @@ final class Keymap: ObservableObject {
     }
 }
 
-// MARK: - Settings window (⌘,)
+// MARK: - Settings modal (⌘,), drawn over the main window
 
 struct KeyboardSettings: View {
     @ObservedObject private var keymap = Keymap.shared
-    private let groups = ["sekmeler", "panel", "claude", "görünüm", "düzenleme"]
-
+    @AppStorage("theme") private var theme = "" // redraw on theme change (Ansi colors are computed)
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text("# satıra tıkla, yeni kısayola bas · esc iptal · ⌫ kaldır").foregroundStyle(Ansi.dim)
-                ForEach(groups, id: \.self) { group in
+                HStack(spacing: 0) {
+                    Text("ayarlar").foregroundStyle(Ansi.cyan).bold()
+                    Spacer()
+                    Text("[ esc ✕ ]").foregroundStyle(Ansi.dim)
+                        .onTapGesture { Tabs.shared.showSettings = false }
+                }
+                Text("# ↑↓ seç · ⏎ değiştir · ⌫ kaldır · esc kapat").foregroundStyle(Ansi.dim)
+                ForEach(Action.groups, id: \.self) { group in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(group).foregroundStyle(Ansi.yellow)
                         ForEach(Action.allCases.filter { $0.group == group }, id: \.self) { action in
@@ -231,10 +263,16 @@ struct KeyboardSettings: View {
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .onChange(of: keymap.cursor) { _, a in
+            if let a { withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(a) } }
+        }
+        }
         .font(Ansi.font)
         .foregroundStyle(Ansi.text)
-        .background(Color.black)
-        .frame(width: 480, height: 600)
+        .background(Ansi.bg)
+        .frame(width: 480).frame(maxHeight: 600)
+        .overlay(Rectangle().stroke(Ansi.line, lineWidth: 1))
+        .shadow(color: .black, radius: 20)
         .preferredColorScheme(.dark)
         .onDisappear { keymap.recording = nil }
     }
@@ -242,11 +280,27 @@ struct KeyboardSettings: View {
 
 /// Göz rengi: click cycles through greg's presets.
 private struct EyeColorRow: View {
+    @AppStorage("theme") private var theme = ""
     @AppStorage("eyeColor") private var eyeColor = 1
     @AppStorage("hideEyeInClaude") private var hideEyeInClaude = true
+    @AppStorage(SmoothCaret.key) private var smoothCursor = true
+    @AppStorage(SmoothCaret.trailKey) private var cursorTrail = true
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("göz").foregroundStyle(Ansi.yellow)
+            Text("tema").foregroundStyle(Ansi.yellow)
+            HStack(spacing: 0) {
+                Text("renk şeması").foregroundStyle(Ansi.white)
+                Spacer()
+                Text("[ \(Theme.current.name) ▸ ]").foregroundStyle(Ansi.cyan)
+            }
+            .padding(.horizontal, 4)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                let names = Theme.schemes.map(\.name)
+                let next = names[((names.firstIndex(of: Theme.current.name) ?? 0) + 1) % names.count]
+                Theme.select(next, terms: Tabs.shared.sessions.map(\.term))
+            }
+            Text("göz").foregroundStyle(Ansi.yellow).padding(.top, 10)
             HStack(spacing: 0) {
                 Text("renk").foregroundStyle(Ansi.white)
                 Spacer()
@@ -263,18 +317,38 @@ private struct EyeColorRow: View {
             .padding(.horizontal, 4)
             .contentShape(Rectangle())
             .onTapGesture { hideEyeInClaude.toggle() }
+            Text("imleç").foregroundStyle(Ansi.yellow).padding(.top, 10)
+            HStack(spacing: 0) {
+                Text("kayarak geçsin").foregroundStyle(Ansi.white)
+                Spacer()
+                Text(smoothCursor ? "[✓]" : "[ ]").foregroundStyle(smoothCursor ? Ansi.green : Ansi.dim)
+            }
+            .padding(.horizontal, 4)
+            .contentShape(Rectangle())
+            .onTapGesture { smoothCursor.toggle() }
+            HStack(spacing: 0) {
+                Text("arkasında iz bıraksın").foregroundStyle(Ansi.white)
+                Spacer()
+                Text(cursorTrail ? "[✓]" : "[ ]").foregroundStyle(cursorTrail ? Ansi.green : Ansi.dim)
+            }
+            .padding(.horizontal, 4)
+            .contentShape(Rectangle())
+            .onTapGesture { cursorTrail.toggle() }
         }
     }
 }
 
 private struct BindingRow: View {
     let action: Action
+    @AppStorage("theme") private var theme = ""
     @ObservedObject private var keymap = Keymap.shared
     @State private var hover = false
 
     var body: some View {
         let recording = keymap.recording == action
+        let selected = keymap.cursor == action
         HStack(spacing: 0) {
+            Text(selected ? "›" : " ").foregroundStyle(Ansi.cyan).frame(width: 12, alignment: .leading)
             Text(action.title).foregroundStyle(Ansi.white)
             Spacer()
             if recording {
@@ -287,9 +361,10 @@ private struct BindingRow: View {
         }
         .padding(.vertical, 2)
         .padding(.horizontal, 4)
-        .background(hover || recording ? Ansi.line.opacity(0.6) : .clear)
+        .background(selected || recording ? Ansi.cyan.opacity(0.22) : hover ? Ansi.line.opacity(0.6) : .clear)
         .contentShape(Rectangle())
+        .id(action)
         .onHover { hover = $0 }
-        .onTapGesture { keymap.recording = recording ? nil : action }
+        .onTapGesture { keymap.cursor = action; keymap.recording = recording ? nil : action }
     }
 }
