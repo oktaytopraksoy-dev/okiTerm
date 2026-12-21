@@ -4,7 +4,9 @@ Format: `- [ ] iş — neden/nerede`. Bitince `[x]` yap, sürüm çıkınca temi
 Kodda bilerek ertelenenler `ponytail:` yorumlarında (`/ponytail-debt` ile listelenir).
 
 ## Açık
-- [ ] README ve web sitesi için ekran görüntüsü/GIF — açık kaynak yayını öncesi
+- [x] Ekran görüntüleri: ~/Desktop/okiTerm-screenshots (2026-12-21). GIF yok, istenirse çekilecek
+- [ ] ⌘F sayacı: eşleşmeler boyalıyken "yok" yazıyor (arama kutusu sorgu dolu açılınca görüldü, elle de dene) (`FindBar.swift`)
+- [ ] Ayarlar: "Yazıyı büyüt/küçült" kısayolu `⌘?` kutusu olarak çiziliyor (TR klavyede +/- karakteri fontta yok?) (`Keys.swift`)
 - [ ] GitHub repo + `v0.1.0` tag; `backup-before-email-rewrite` dalını push ETME (eski gmail'li geçmiş), yayından sonra sil
 - [x] Elle test: ⌘F kutusu — yazınca canlı arama, ⏎/⇧⏎, [✓]Aa/.*/kelime, esc ve ⌘F ile kapanma, sayaç
 - [x] Elle test: kayan imleç (shell'de ←/→, hızlı tekrar, ⌘+ sonrası). Ayarlar > imleç ile kapatılabiliyor (`SmoothCaret.swift`)
