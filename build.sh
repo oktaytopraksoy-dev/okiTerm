@@ -3,9 +3,19 @@
 # Apple silicon and Intel and packs okiTerm.dmg (what CI publishes).
 set -e
 cd "$(dirname "$0")"
-if [ "$1" = dmg ]; then ARCHS="--arch arm64 --arch x86_64"; else ARCHS=""; fi
-swift build -c release $ARCHS
-BIN="$(swift build -c release $ARCHS --show-bin-path)"
+if [ "$1" = dmg ]; then
+  # One architecture at a time, then joined: with both at once Swift 6.3 loses SwiftTerm's build plugin.
+  BIN=.build/universal
+  mkdir -p "$BIN"
+  for arch in arm64 x86_64; do
+    swift build -c release --arch $arch
+    cp "$(swift build -c release --arch $arch --show-bin-path)/okiTerm" "$BIN/okiTerm-$arch"
+  done
+  lipo -create "$BIN/okiTerm-arm64" "$BIN/okiTerm-x86_64" -output "$BIN/okiTerm"
+else
+  swift build -c release
+  BIN="$(swift build -c release --show-bin-path)"
+fi
 Checks/run.sh
 
 # Version = latest git tag (v1.2.0 -> 1.2.0), build number = commit count. Tag a release: git tag v0.2.0
