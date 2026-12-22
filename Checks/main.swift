@@ -135,3 +135,93 @@ let h = FileHandle(forWritingAtPath: tx)!; h.seekToEndOfFile()
 h.write(Data((#"{"type":"user","imagePasteIds":[1],"message":{"content":[{"type":"image","source":{"data":"\#(png2)"}}]}}"# + "\n").utf8)); h.closeFile()
 assert(TranscriptImages.of(tx)[1] == Data([4, 5]) && TranscriptImages.of(tx)[2] == Data([1, 2, 3]))
 print("transcriptImages ok")
+
+// session state from hook events
+func event(_ json: String) -> ClaudeEvent {
+    let d = JSONDecoder(); d.keyDecodingStrategy = .convertFromSnakeCase
+    return try! d.decode(ClaudeEvent.self, from: Data(json.utf8))
+}
+assert(ClaudeState.none.after(event(#"{"hook_event_name":"UserPromptSubmit"}"#)) == .working)
+assert(ClaudeState.working.after(event(#"{"hook_event_name":"Notification","notification_type":"permission_prompt"}"#)) == .needsYou)
+assert(ClaudeState.needsYou.after(event(#"{"hook_event_name":"PostToolUse","agent_id":"a1"}"#)) == .needsYou) // a subagent's tool
+assert(ClaudeState.needsYou.after(event(#"{"hook_event_name":"PostToolUse"}"#)) == .working)
+assert(ClaudeState.working.after(event(#"{"hook_event_name":"Stop"}"#)) == .yourTurn)
+// the real hook script: nothing printed, one file per event, taken once
+let tab = UUID()
+func runHook(_ json: String) -> String {
+    let p = Process(), i = Pipe(), o = Pipe()
+    p.executableURL = URL(fileURLWithPath: "/bin/sh"); p.arguments = [ClaudeBridge.dir.appendingPathComponent("hook.sh").path]
+    p.environment = ["HOME": home.path, "PATH": "/bin:/usr/bin", "OKITERM_TAB": tab.uuidString]
+    p.standardInput = i; p.standardOutput = o
+    try! p.run(); i.fileHandleForWriting.write(Data(json.utf8)); i.fileHandleForWriting.closeFile(); p.waitUntilExit()
+    return String(decoding: o.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+}
+assert(runHook(#"{"hook_event_name":"UserPromptSubmit"}"#) == "" && runHook(#"{"hook_event_name":"Stop"}"#) == "")
+assert(ClaudeEvent.take(UUID()).isEmpty)
+assert(ClaudeEvent.take(tab).map(\.hookEventName) == ["UserPromptSubmit", "Stop"] && ClaudeEvent.take(tab).isEmpty)
+// esc: only an interruption newer than the current state counts
+write("i.jsonl", #"{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]},"timestamp":"2026-12-22T12:00:00.500Z"}"# + "\n")
+let cut = ISO8601DateFormatter().date(from: "2026-12-22T12:00:00Z")!
+assert(interrupted(home.path + "/i.jsonl", since: cut) && !interrupted(home.path + "/i.jsonl", since: cut + 1))
+print("state ok")
+
+// resume: right account, only while the transcript exists, model escaped
+let sid = "6945871d-be29-4576-9c94-8e007a939dcf"
+let old = SavedTab.Resume(transcript: second + "/projects/-p/\(sid).jsonl", model: "claude-opus-5-6[1m]")
+assert(old.command == nil)
+write(".claude-2/projects/-p/\(sid).jsonl", "{}\n")
+assert(old.command == "CLAUDE_CONFIG_DIR=\(shellEscape(second)) claude --resume \(sid) --model claude-opus-5-6\\[1m\\]", old.command!)
+write(".claude/projects/-p/\(sid).jsonl", "{}\n")
+assert(SavedTab.Resume(transcript: main + "/projects/-p/\(sid).jsonl", model: nil).command == "claude --resume \(sid)")
+print("resume ok")
+
+// subagents: running ones with their last tool, finished ones counted
+let sub = ".claude/projects/-p/\(sid)/subagents/agent-"
+write(sub + "a.meta.json", #"{"agentType":"Explore","description":"look","finished":true}"#)
+write(sub + "b.meta.json", #"{"agentType":"Plan","description":"think"}"#)
+write(sub + "b.jsonl", #"{"message":{"content":[{"type":"tool_use","name":"Read"}]}}"# + "\n" + #"{"message":{"content":"x"}}"# + "\n")
+let agents = Subagent.scan(transcript: main + "/projects/-p/\(sid).jsonl")
+assert(agents.finished == 1 && agents.running.map(\.type) == ["Plan"] && agents.running[0].tool == "Read", "\(agents)")
+assert(Subagent.scan(transcript: main + "/projects/-p/\(sid).jsonl", now: Date() + 700).running.isEmpty)
+print("subagents ok")
+
+// git, against a real repository
+let g = GitStatus.parse("## main...origin/main [ahead 1]\0 M a b.txt\0R  new\0old\0?? x/\0")
+assert(g.branch == "main...origin/main [ahead 1]" && g.files.map(\.path) == ["a b.txt", "new", "x/"], "\(g)")
+let repo = home.appendingPathComponent("repo")
+write("repo/sub/ç d.txt", "one\n")
+let sh = Process(); sh.executableURL = URL(fileURLWithPath: "/bin/sh"); sh.currentDirectoryURL = repo
+sh.arguments = ["-c", "git init -q && git add . && git -c user.name=t -c user.email=t@t commit -qm x && echo two >> 'sub/ç d.txt' && echo new > n.txt && mkdir u && echo z > u/z"]
+try! sh.run(); sh.waitUntilExit(); assert(sh.terminationStatus == 0)
+let sub2 = repo.appendingPathComponent("sub") // project folder below the repo root
+let st = GitStatus.load(sub2)!
+assert(st.files.map(\.path) == ["sub/ç d.txt", "n.txt", "u/"], "\(st)")
+assert(GitStatus.diff(st.files[0], in: sub2).contains("\n+two"))
+assert(GitStatus.diff(st.files[1], in: sub2).contains("\n+new"))
+assert(GitStatus.diff(st.files[2], in: sub2) == "u/z\n")
+assert(GitStatus.load(todoProj) == nil)
+print("git ok")
+
+// Codex limits: newest log, windows already reset dropped
+assert(CodexLimits.load() == nil)
+write(".codex/sessions/2026/09/16/rollout-a.jsonl", #"{"payload":{"rate_limits":{"primary":{"used_percent":6.0,"window_minutes":300,"resets_at":5},"secondary":{"used_percent":1.5,"window_minutes":10080,"resets_at":4102444800}}}}"# + "\n")
+assert(CodexLimits.load() == CodexLimits(windows: [.init(minutes: 10080, percent: 1.5, resetsAt: 4102444800)]))
+print("codex ok")
+
+// Split layout: 2 side by side, 2 stacked, 5 = 3 + 2
+let area = CGSize(width: 101, height: 101)
+assert(paneSlot(1, of: 2, stacked: false, in: area) == CGRect(x: 51, y: 0, width: 50, height: 101))
+assert(paneSlot(1, of: 2, stacked: true, in: area) == CGRect(x: 0, y: 51, width: 101, height: 50))
+assert(paneSlot(3, of: 4, stacked: false, in: area) == CGRect(x: 51, y: 51, width: 50, height: 50))
+assert(paneSlot(4, of: 5, stacked: false, in: area) == CGRect(x: 51, y: 51, width: 50, height: 50))
+print("panes ok")
+
+// Diff rows: line numbers, a removed "-- x" is no header, one-line hunk counts
+let d1 = Diff(title: "f", text: "diff --git a/f b/f\nindex 1..2 100644\n--- a/f\n+++ b/f\n@@ -3,2 +3,2 @@ func x\n a\n--- x\n+b\n@@ -9 +9 @@\n-c\n\\ No newline at end of file\n+d\n")
+assert(d1.added == 2 && d1.removed == 2 && d1.cut == 0, "\(d1)")
+assert(d1.rows.map(\.kind) == [.hunk, .same, .removed, .added, .hunk, .removed, .note, .added], "\(d1.rows)")
+assert(d1.rows[2] == .init(kind: .removed, old: 4, new: nil, text: "-- x") && d1.rows[3].new == 4 && d1.rows[7].new == 9)
+let real = Diff(title: "", text: GitStatus.diff(st.files[0], in: sub2))
+assert(real.added == 1 && real.removed == 0 && real.rows.last?.text == "two", "\(real)")
+assert(Diff(title: "", text: "u/z\n").rows == [.init(kind: .note, old: nil, new: nil, text: "u/z")])
+print("diff ok")

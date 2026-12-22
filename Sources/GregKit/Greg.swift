@@ -52,7 +52,8 @@ public enum Greg {
 
     /// One frame as rows of (character, color). Same math as greg's generate_eye().
     public static func frame(width: Int, height: Int, lookX: Double, lookY: Double, blink: Double,
-                      pupilScale: Double, iris: (inner: RGB, mid: RGB)) -> [[(Character, RGB)]] {
+                      pupilScale: Double, iris: (inner: RGB, mid: RGB),
+                      style: EyeStyle? = nil, spin: Double = 0) -> [[(Character, RGB)]] {
         let aspect = 2.0
         let nx = (0..<width).map { (Double($0) / Double(width - 1) * 2 - 1) * (Double(width) / (Double(height) * aspect)) }
         let ny = (0..<height).map { Double($0) / Double(height - 1) * 2 - 1 }
@@ -61,6 +62,10 @@ public enum Greg {
         let upperOpening = clamp(blink * 0.62, 0.015, 0.70)
         let lowerOpening = clamp(blink * 0.54, 0.015, 0.60)
         let gazeX = lookX * 0.48, gazeY = lookY * 0.28
+        let spinCos = cos(spin), spinSin = sin(spin)
+        let irisR = style?.radius ?? 0.51, white = style?.sclera ?? scleraBright
+        // A quarter of a cell each way: four samples per cell keep pattern edges smooth.
+        let sx = 0.5 / Double(height) / 2, sy = 0.5 / Double(height)
         let pupilR = 0.19 * pupilScale, pupilR2 = pupilR * pupilR
 
         return ny.map { y in
@@ -89,6 +94,10 @@ public enum Greg {
                         let tone = clamp(orbital * 0.75 - brow - creaseShadow * 0.45 + cheek + lidHighlight)
                         color = tone < 0.5 ? lerp(skinDark, skinMid, tone * 2) : lerp(skinMid, skinHigh, (tone - 0.5) * 2)
                         brightness = clamp(0.12 + tone * 0.78)
+                        if let lids = style?.lids {
+                            let amount = 1 - smoothstep(0.10, 0.34, lidDistance)
+                            color = lerp(color, lids.scaled(min(1, 0.55 + tone * 0.6)), amount)
+                        }
                     }
                 } else {
                     // Eyeball.
@@ -99,15 +108,27 @@ public enum Greg {
                     let sphere0 = clamp(px * px * 0.38 + py * py * 0.68)
                     let socket = clamp(x * x * 0.18 + y * y * 0.28)
                     let sphere = pow(max(0, 1 - clamp(sphere0 * 0.78 + socket * 0.22)), 0.75)
-                    let hx = px + 0.13, hy = py + 0.11
+                    // Patterns get one small highlight near the edge, so it doesn't cover the design.
+                    let hx = px + (style == nil ? 0.13 : 0.30), hy = py + (style == nil ? 0.11 : 0.27)
 
-                    if hx * hx + hy * hy < 0.0055 {
+                    if hx * hx + hy * hy < (style == nil ? 0.0055 : 0.0028) {
                         color = RGB(255, 255, 255); brightness = 0.99
-                    } else if (px - 0.11) * (px - 0.11) + (py - 0.10) * (py - 0.10) < 0.0018 {
+                    } else if style == nil && (px - 0.11) * (px - 0.11) + (py - 0.10) * (py - 0.10) < 0.0018 {
                         color = RGB(210, 225, 235); brightness = 0.82
-                    } else if d2 < pupilR2 {
+                    } else if let style, d2 < irisR * irisR {
+                        var sum = RGB(0, 0, 0)
+                        for (ox, oy) in [(-sx, -sy), (sx, -sy), (-sx, sy), (sx, sy)] {
+                            let u = (px + ox) / irisR, v = (py + oy) / irisR
+                            let c = style.paint(u * spinCos + v * spinSin, v * spinCos - u * spinSin)
+                            sum = RGB(sum.r + c.r / 4, sum.g + c.g / 4, sum.b + c.b / 4)
+                        }
+                        let shading = clamp((1 - upperShadow * 0.5) * (1 - lowerAO * 0.5))
+                        color = sum.scaled(shading)
+                        // Dense characters for bright colors, sparse for black, so patterns read as shapes.
+                        brightness = clamp(0.06 + max(sum.r, sum.g, sum.b) / 255 * shading * 0.92)
+                    } else if style == nil && d2 < pupilR2 {
                         color = RGB(8, 8, 10); brightness = 0.06
-                    } else if d2 < 0.2601 {
+                    } else if style == nil && d2 < 0.2601 {
                         let dist = d2.squareRoot()
                         let angle = atan2(py, px)
                         let fibers = clamp(0.5 + 0.32 * sin(angle * 28 + sin(dist * 22) * 1.6)
@@ -119,13 +140,13 @@ public enum Greg {
                         color = color.scaled(shading)
                         brightness = clamp(0.22 + shading * 0.72)
                     } else {
-                        color = lerp(scleraBright, caruncle, smoothstep(-0.98, -1.28, x) * 0.65)
+                        color = lerp(white, caruncle, smoothstep(-0.98, -1.28, x) * 0.65)
                         let veinStrength = smoothstep(0.55, 1.15, abs(x))
                         let veinIntensity = max(0, sin(y * 42 + sin(x * 14) * 2.5) - 0.82) * 5.5 * veinStrength
                         if veinIntensity > 0 { color = lerp(color, vein, clamp(veinIntensity * 0.6)) }
-                        let glow = (1 - smoothstep(0.51, 0.78, d2.squareRoot())) * 0.12
+                        let glow = (1 - smoothstep(irisR, irisR + 0.27, d2.squareRoot())) * 0.12
                         let shading = clamp((sphere + glow) * (1 - upperShadow * 0.58) * (1 - lowerAO))
-                        color = lerp(scleraShadow, color, shading)
+                        color = lerp(style == nil ? scleraShadow : white.scaled(0.3), color, shading)
                         brightness = clamp(0.18 + shading * 0.78)
                     }
                 }
@@ -145,6 +166,9 @@ public final class GregNSView: NSView {
     private let fps: Double
 
     public var iris = Greg.colors[1]
+    /// nil = greg's natural iris in `iris` colors.
+    public var style: EyeStyle?
+    private var spinStart: Double?
     private var timer: Timer?
     private var x = 0.0, y = 0.0
     private var blinkStart: Double?
@@ -182,12 +206,15 @@ public final class GregNSView: NSView {
         tick()
     }
 
-    public override func mouseDown(with event: NSEvent) { blinkStart = CACurrentMediaTime() }
+    public override func mouseDown(with event: NSEvent) {
+        blinkStart = CACurrentMediaTime()
+        if style?.spins == true { spinStart = blinkStart }
+    }
 
     private func tick() {
         guard let window else { return }
         if !lines.isEmpty {
-            if !NSApp.isActive && blinkStart == nil { return } // paused in the background
+            if !NSApp.isActive && blinkStart == nil && spinStart == nil { return } // paused in the background
             if !window.occlusionState.contains(.visible) { return } // fully covered: nothing to draw
         }
         let now = CACurrentMediaTime()
@@ -199,7 +226,7 @@ public final class GregNSView: NSView {
         let tx = Greg.clamp((mouse.x - center.x) / (area.width / 2), -1, 1)
         let ty = Greg.clamp((center.y - mouse.y) / (area.height / 2), -1, 1)
         // Mouse still and eye settled: half frame rate (the micro-movement is subtle anyway).
-        let idle = mouse == lastMouse && abs(tx - x) < 0.01 && abs(ty - y) < 0.01 && blinkStart == nil
+        let idle = mouse == lastMouse && abs(tx - x) < 0.01 && abs(ty - y) < 0.01 && blinkStart == nil && spinStart == nil
         lastMouse = mouse
         idleTick.toggle()
         if idle && idleTick && !lines.isEmpty { return }
@@ -215,10 +242,16 @@ public final class GregNSView: NSView {
             if p >= 1 { blinkStart = nil } else { manual = Greg.smoothstep(0, 1, abs(p * 2 - 1)) }
         }
 
+        var spin = 0.0
+        if let s = spinStart {
+            let p = (now - s) / 1.1
+            if p >= 1 { spinStart = nil } else { spin = Greg.smoothstep(0, 1, p) * 2 * .pi }
+        }
+
         let frame = Greg.frame(width: cols, height: rows,
                                lookX: x + sin(t * 7.3) * 0.015, lookY: y + cos(t * 5.9) * 0.015,
                                blink: min(auto, manual), pupilScale: 1 + 0.08 * sin(t * 1.4),
-                               iris: (iris.inner, iris.mid))
+                               iris: (iris.inner, iris.mid), style: style, spin: spin)
         lines = frame.map(line)
         needsDisplay = true
     }

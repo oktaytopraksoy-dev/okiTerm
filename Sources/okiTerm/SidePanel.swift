@@ -73,6 +73,10 @@ final class PanelModel: ObservableObject {
     @Published var searching = false
     @Published private(set) var note: (text: String, ok: Bool)?
     @Published private(set) var installing: String?
+    @Published private(set) var git: GitStatus?
+    @Published private(set) var codex: CodexLimits?
+    @Published var diff: Diff?
+    private var gitBusy = false
     weak var session: Session?
     private var market = Market.all()
 
@@ -88,7 +92,7 @@ final class PanelModel: ObservableObject {
 
     func show(project: URL?, session: Session) {
         self.session = session
-        if project != self.project { self.project = project; reload() }
+        if project != self.project { self.project = project; git = nil; reload() }
     }
 
     func reload() {
@@ -101,6 +105,28 @@ final class PanelModel: ObservableObject {
         if user.isEmpty { user = Skills.user() }
         let t = TodoFile.load(project)
         if t != todos { todos = t }
+        loadGit(project)
+    }
+
+    /// git (slow in a large repository) and the Codex logs are read off the main thread, one run at a time.
+    private func loadGit(_ project: URL) {
+        guard !gitBusy else { return }
+        gitBusy = true
+        Task {
+            let (g, c) = await Task.detached { (GitStatus.load(project), CodexLimits.load()) }.value
+            gitBusy = false
+            if c != codex { codex = c }
+            if self.project != project { return self.project.map(loadGit) ?? () } // switched meanwhile
+            if g != git { git = g }
+        }
+    }
+
+    private func showDiff(_ file: GitStatus.File) {
+        guard let project else { return }
+        Task {
+            let text = await Task.detached { GitStatus.diff(file, in: project) }.value
+            diff = Diff(title: file.path, text: text)
+        }
     }
 
     // MARK: Items, in on-screen order
@@ -112,7 +138,12 @@ final class PanelModel: ObservableObject {
     }
 
     var items: [Item] {
-        var out: [Item] = []
+        var out = Tabs.shared.sessions.filter(\.claudeActive).map { s in
+            Item(id: "tab:\(s.id)") { [unowned self] in
+                Tabs.shared.select(s.id)
+                focused = false
+            }
+        }
         if let session, session.status != nil {
             out.append(Item(id: "compact") { session.runSlash("/compact") })
         }
@@ -132,11 +163,14 @@ final class PanelModel: ObservableObject {
             out.append(Item(id: "todo:done") { [unowned self] in showDone.toggle() })
             if showDone { out += todos.filter(\.done).map(todoItem) }
         }
+        for file in git?.files.prefix(GitBox.limit) ?? [] {
+            out.append(Item(id: "git:\(file.path)") { [unowned self] in showDiff(file) })
+        }
         out.append(Item(id: "create") { [unowned self] in createSkill() })
         for skill in skills {
             out.append(Item(id: "skill:\(skill.id)",
                             action: { [unowned self] in run { try Skills.setEnabled(skill, !skill.enabled, project: project) } },
-                            delete: { [unowned self] in trash(skill) }))
+                            delete: { [unowned self] in afterUIEvent { self.trash(skill) } }))
         }
         out.append(Item(id: "library") { [unowned self] in showLibrary.toggle() })
         if showLibrary {
@@ -152,7 +186,7 @@ final class PanelModel: ObservableObject {
         out.append(Item(id: "user") { [unowned self] in showUser.toggle() })
         out.append(Item(id: "search") { [unowned self] in searching = true })
         for plugin in results {
-            out.append(Item(id: "market:\(plugin.id)") { [unowned self] in install(plugin) })
+            out.append(Item(id: "market:\(plugin.id)") { [unowned self] in afterUIEvent { self.install(plugin) } })
         }
         return out
     }
@@ -171,7 +205,7 @@ final class PanelModel: ObservableObject {
     }
 
     private func trash(_ skill: Skill) {
-        if termConfirm(L("\(skill.name) çöp kutusuna taşınsın mı?", "Move \(skill.name) to the Trash?"), detail: skill.url.path, ok: L("Çöpe taşı", "Move to Trash")) {
+        if termConfirm(L("\(skill.name) çöp kutusuna taşınsın mı?", "Move \(skill.name) to the Trash?"), detail: StreamMode.hide(skill.url.path), ok: L("Çöpe taşı", "Move to Trash")) {
             run { try Skills.trash(skill) }
         }
     }
@@ -190,7 +224,7 @@ final class PanelModel: ObservableObject {
         guard let project, installing == nil else { return }
         if installed.contains(plugin.id) { note = (L("\(plugin.name) zaten kurulu", "\(plugin.name) is already installed"), true); return }
         guard termConfirm(L("\(plugin.name) bu projeye kurulsun mu?", "Install \(plugin.name) in this project?"),
-                          detail: "\(plugin.id)\n\(project.path)\n\n" + L("Plugin'ler bilgisayarında kod çalıştırabilir; güvendiğin kaynaklardan kur.", "Plugins can run code on your computer; install only from sources you trust."),
+                          detail: "\(plugin.id)\n\(StreamMode.hide(project.path))\n\n" + L("Plugin'ler bilgisayarında kod çalıştırabilir; güvendiğin kaynaklardan kur.", "Plugins can run code on your computer; install only from sources you trust."),
                           ok: L("Kur", "Install")) else { return }
         installing = plugin.id
         note = nil
@@ -318,8 +352,11 @@ struct SidePanel: View {
                             .foregroundStyle(Color.black).padding(.horizontal, 4).background(Ansi.cyan)
                     }
                     usage
+                    SessionsBox(tabs: tabs)
                     sessionSummary
+                    AgentsBox(session: session)
                     if model.project != nil {
+                        GitBox()
                         skillsBox
                         marketBox
                     }
@@ -352,14 +389,14 @@ struct SidePanel: View {
         Box(L("kullanım", "usage"), color: Ansi.cyan) {
             let s = tabs.account
             let active = ClaudeBridge.configDir(of: s?.transcriptPath)
-            KeyValue(L("hesap", "account"), ClaudeBridge.email(configDir: active) ?? L("giriş yok", "not logged in"), Ansi.green)
+            KeyValue(L("hesap", "account"), ClaudeBridge.email(configDir: active).map { StreamMode.hide($0) } ?? L("giriş yok", "not logged in"), Ansi.green)
             if s?.fiveHour == nil && s?.week == nil { Comment(L("ilk yanıttan sonra görünür", "shows after the first reply")) }
             if let five = s?.fiveHour { Gauge(label: L("5s", "5h"), percent: five, resetsAt: s?.fiveHourReset) }
             if let week = s?.week { Gauge(label: L("7g", "7d"), percent: week, resetsAt: s?.weekReset) }
             let other = tabs.otherAccount
             if s?.nearLimit != nil { // the alert asks once; these stay for "Sonra"
                 if let other {
-                    Text(L("limit yakın → \(other.email) ile devam ↗", "near limit → continue on \(other.email) ↗")).foregroundStyle(Ansi.yellow).lineLimit(1)
+                    Text(L("limit yakın → \(StreamMode.hide(other.email)) ile devam ↗", "near limit → continue on \(StreamMode.hide(other.email)) ↗")).foregroundStyle(Ansi.yellow).lineLimit(1)
                         .contentShape(Rectangle())
                         .onTapGesture { tabs.continueOnOtherAccount() }
                 }
@@ -369,11 +406,19 @@ struct SidePanel: View {
             }
             let otherDir = active == ClaudeBridge.mainConfigDir ? ClaudeBridge.secondConfigDir : ClaudeBridge.mainConfigDir
             if let email = ClaudeBridge.email(configDir: otherDir) {
-                Comment(L("diğer: \(email)", "other: \(email)"))
+                Comment(L("diğer: \(StreamMode.hide(email))", "other: \(StreamMode.hide(email))"))
             } else if otherDir == ClaudeBridge.secondConfigDir {
                 Text(L("diğer hesap: giriş yap ↗", "other account: log in ↗")).foregroundStyle(Ansi.dim)
                     .contentShape(Rectangle())
                     .onTapGesture { tabs.loginSecondAccount() }
+            }
+            if let codex = model.codex {
+                Text("codex").foregroundStyle(Ansi.yellow).padding(.top, 6)
+                if codex.windows.isEmpty { Comment(L("güncel veri yok · codex çalışınca gelir", "no current data · shows once codex runs")) }
+                ForEach(codex.windows, id: \.minutes) { w in
+                    Gauge(label: w.minutes < 1440 ? "\(w.minutes / 60)" + L("s", "h") : "\(w.minutes / 1440)" + L("g", "d"),
+                          percent: w.percent, resetsAt: w.resetsAt)
+                }
             }
         }
     }
@@ -412,7 +457,7 @@ struct SidePanel: View {
         Box("skills", color: Ansi.green) {
             HStack(spacing: 0) {
                 Text("~/").foregroundStyle(Ansi.dim)
-                Text(model.project?.lastPathComponent ?? "").foregroundStyle(Ansi.project(model.project))
+                Text(StreamMode.hide(model.project?.lastPathComponent ?? "")).foregroundStyle(Ansi.project(model.project))
                     .lineLimit(1).truncationMode(.middle)
             }
             NavRow(id: "create") { Text(L("[ + yeni skill oluştur ]", "[ + create a new skill ]")).foregroundStyle(Ansi.cyan) }
@@ -566,7 +611,7 @@ struct TodoPanel: View {
 // MARK: - TUI building blocks
 
 /// A selectable line: highlighted under the keyboard cursor, clickable with the mouse.
-private struct NavRow<Content: View>: View {
+struct NavRow<Content: View>: View {
     let id: String
     @ViewBuilder let content: Content
     @ObservedObject private var model = PanelModel.shared
@@ -605,7 +650,7 @@ private struct TodoRow: View {
                 Text(todo.done ? "[x] " : "[ ] ").foregroundStyle(todo.done ? Ansi.green : Ansi.white)
                 Text(todo.text).foregroundStyle(todo.done ? Ansi.dim : Ansi.white)
                     .strikethrough(todo.done, color: Ansi.dim)
-                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true) // wrap, never cut: this is the only place to read it
                 Spacer(minLength: 4)
                 Text("✕").foregroundStyle(hover ? Ansi.red : .clear)
                     .onTapGesture { model.items.first { $0.id == "todo:\(todo.line)" }?.delete?() }
@@ -632,7 +677,7 @@ private struct Check: View {
 }
 
 /// `▸ title (n)` group header.
-private struct GroupHeader: View {
+struct GroupHeader: View {
     let title: String
     let count: Int
     var open: Bool? = nil
@@ -679,7 +724,7 @@ struct Box<Content: View>: View {
 }
 
 /// `5s  ██████░░░░░░░░  85%` with the bar colored by level.
-private struct Gauge: View {
+struct Gauge: View {
     let label: String
     let percent: Double?
     var resetsAt: Double? = nil
@@ -713,7 +758,7 @@ private struct Gauge: View {
     }
 }
 
-private struct KeyValue: View {
+struct KeyValue: View {
     let key: String
     let value: String
     let color: Color
@@ -728,7 +773,7 @@ private struct KeyValue: View {
 }
 
 /// `# hint` in comment gray.
-private struct Comment: View {
+struct Comment: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View { Text("# \(text)").foregroundStyle(Ansi.dim) }

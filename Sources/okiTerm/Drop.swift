@@ -14,13 +14,30 @@ final class DropTerminal: LocalProcessTerminalView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// At launch select() runs before there is a window, and AppKit then gives the keys to whichever
+    /// terminal it finds, possibly a hidden tab's: hand them to the current one once it is on screen.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window = self.window, Tabs.shared.current?.term === self,
+                  window.firstResponder is DropTerminal || window.firstResponder === window else { return }
+            window.makeFirstResponder(self)
+        }
+    }
+
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         // All tabs are stacked and AppKit ignores SwiftUI's opacity, so a hidden tab may
-        // receive the drop: always paste into the visible one.
-        guard let term = Tabs.shared.current?.term as? DropTerminal else { return false }
+        // receive the drop: always paste into the visible pane under the mouse.
+        let tabs = Tabs.shared
+        let under = tabs.sessions.first { s in
+            tabs.visible.contains(s.id) && s.term.bounds.contains(s.term.convert(sender.draggingLocation, from: nil))
+        }
+        guard let session = under ?? tabs.current, let term = session.term as? DropTerminal else { return false }
+        tabs.focus(term)
         let board = sender.draggingPasteboard
         // ponytail: drops/ is never emptied; prune old files at launch if it ever grows large.
         let drops = ClaudeBridge.dir.appendingPathComponent("drops")
@@ -49,7 +66,7 @@ final class DropTerminal: LocalProcessTerminalView {
         } else {
             return false
         }
-        window?.makeFirstResponder(term)
+        term.window?.makeFirstResponder(term)
         return true
     }
 
@@ -99,6 +116,7 @@ final class DropTerminal: LocalProcessTerminalView {
 
     /// A plain click on `[Image #N]` (or its thumbnail) opens that image in a modal; anything else is the terminal's.
     override func mouseDown(with event: NSEvent) {
+        Tabs.shared.focus(self) // a click in another split pane makes it the current tab
         guard event.clickCount == 1, event.modifierFlags.intersection([.shift, .option, .command]).isEmpty,
               let image = image(at: convert(event.locationInWindow, from: nil))
         else { return super.mouseDown(with: event) }

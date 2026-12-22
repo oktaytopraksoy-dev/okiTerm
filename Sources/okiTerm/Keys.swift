@@ -5,11 +5,11 @@ import SwiftUI
 
 /// Everything a shortcut can do. Raw values are the keys in ~/.okiterm/keybindings.json.
 enum Action: String, CaseIterable, Codable {
-    case newTab, closeTab, nextTab, prevTab
+    case newTab, closeTab, nextTab, prevTab, splitRight, splitDown, joinTabs
     case focusPanel, focusTerminal, togglePanel, toggleEye, toggleTodo
     case startClaude, openFolder
     case fontBigger, fontSmaller, fontReset
-    case find, clearScreen
+    case find, clearScreen, toggleStream
     case newline, deleteLine, lineStart, lineEnd
     case settings
 
@@ -26,6 +26,10 @@ enum Action: String, CaseIterable, Codable {
         case .closeTab: L("Sekmeyi kapat", "Close tab")
         case .nextTab: L("Sonraki sekme", "Next tab")
         case .prevTab: L("Önceki sekme", "Previous tab")
+        case .splitRight: L("Yana böl", "Split right")
+        case .splitDown: L("Alta böl", "Split down")
+        case .joinTabs: L("Projenin sekmelerini tek ekranda birleştir/ayır", "Show the project's tabs together / apart")
+        case .toggleStream: L("Yayın modu (mail ve proje adlarını gizle)", "Stream mode (hide emails and project names)")
         case .focusPanel: L("Panele geç", "Focus panel")
         case .focusTerminal: L("Terminale dön", "Back to terminal")
         case .togglePanel: L("Paneli aç/kapat", "Show/hide panel")
@@ -48,11 +52,19 @@ enum Action: String, CaseIterable, Codable {
 
     var group: String {
         switch self {
-        case .newTab, .closeTab, .nextTab, .prevTab: "sekmeler"
+        case .newTab, .closeTab, .nextTab, .prevTab, .splitRight, .splitDown, .joinTabs: "sekmeler"
         case .focusPanel, .focusTerminal, .togglePanel, .toggleEye, .toggleTodo: "panel"
         case .startClaude, .openFolder: "claude"
-        case .fontBigger, .fontSmaller, .fontReset, .find, .clearScreen, .settings: "görünüm"
+        case .fontBigger, .fontSmaller, .fontReset, .find, .clearScreen, .toggleStream, .settings: "görünüm"
         case .newline, .deleteLine, .lineStart, .lineEnd: "düzenleme"
+        }
+    }
+
+    /// Holding the key repeats the action; everything else runs once per press.
+    var repeats: Bool {
+        switch self {
+        case .nextTab, .prevTab, .fontBigger, .fontSmaller: true
+        default: terminalBytes != nil
         }
     }
 
@@ -135,6 +147,10 @@ final class Keymap: ObservableObject {
         .closeTab: Shortcut(13, .command, "w"),
         .nextTab: Shortcut(30, [.command, .shift], "]"),
         .prevTab: Shortcut(33, [.command, .shift], "["),
+        .splitRight: Shortcut(2, .command, "d"),
+        .splitDown: Shortcut(2, [.command, .shift], "d"),
+        .joinTabs: Shortcut(5, [.command, .shift], "g"),
+        .toggleStream: Shortcut(4, [.command, .shift], "h"),
         .focusPanel: Shortcut(30, .command, "]"),
         .focusTerminal: Shortcut(33, .command, "["),
         .togglePanel: Shortcut(35, [.command, .shift], "p"),
@@ -294,9 +310,17 @@ private struct EyeColorRow: View {
     @AppStorage("theme") private var theme = ""
     @AppStorage(Lang.key) private var language = ""
     @AppStorage("eyeColor") private var eyeColor = 1
+    @AppStorage("eyeStyle") private var eyeStyle = ""
     @AppStorage("hideEyeInClaude") private var hideEyeInClaude = true
     @AppStorage(SmoothCaret.key) private var smoothCursor = true
     @AppStorage(SmoothCaret.trailKey) private var cursorTrail = true
+
+    /// Next/previous eye; the natural one ("") comes before the first style.
+    private func stepStyle(_ by: Int) {
+        let ids = [""] + EyeStyle.all.map(\.id)
+        eyeStyle = ids[((ids.firstIndex(of: eyeStyle) ?? 0) + by + ids.count) % ids.count]
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(L("dil", "language")).foregroundStyle(Ansi.yellow)
@@ -323,13 +347,27 @@ private struct EyeColorRow: View {
             }
             Text(L("göz", "eye")).foregroundStyle(Ansi.yellow).padding(.top, 10)
             HStack(spacing: 0) {
-                Text(L("renk", "color")).foregroundStyle(Ansi.white)
+                Text(L("stil", "style")).foregroundStyle(Ansi.white)
                 Spacer()
-                Text("[ \(Greg.colors[eyeColor.clamped(0, Greg.colors.count - 1)].name) ▸ ]").foregroundStyle(Ansi.cyan)
+                Text("[ ◂ ").foregroundStyle(Ansi.cyan).contentShape(Rectangle()).onTapGesture { stepStyle(-1) }
+                Text(EyeStyle.named(eyeStyle)?.name ?? L("doğal", "natural")).foregroundStyle(Ansi.cyan)
+                    .contentShape(Rectangle()).onTapGesture { stepStyle(1) }
+                Text(" ▸ ]").foregroundStyle(Ansi.cyan).contentShape(Rectangle()).onTapGesture { stepStyle(1) }
             }
             .padding(.horizontal, 4)
-            .contentShape(Rectangle())
-            .onTapGesture { eyeColor = (eyeColor + 1) % Greg.colors.count }
+            // Live preview: looks at the mouse, click to blink (sharingan types also spin).
+            GregView(colorIndex: eyeColor, style: eyeStyle, cols: 100, rows: 40, fontSize: 5).fixedSize()
+                .frame(maxWidth: .infinity)
+            if EyeStyle.named(eyeStyle) == nil {
+                HStack(spacing: 0) {
+                    Text(L("renk", "color")).foregroundStyle(Ansi.white)
+                    Spacer()
+                    Text("[ \(Greg.colors[eyeColor.clamped(0, Greg.colors.count - 1)].name) ▸ ]").foregroundStyle(Ansi.cyan)
+                }
+                .padding(.horizontal, 4)
+                .contentShape(Rectangle())
+                .onTapGesture { eyeColor = (eyeColor + 1) % Greg.colors.count }
+            }
             HStack(spacing: 0) {
                 Text(L("claude açılınca gözü kapat", "hide the eye while claude runs")).foregroundStyle(Ansi.white)
                 Spacer()

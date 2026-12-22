@@ -7,10 +7,11 @@ let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"] ?? N
 
 /// Glue between okiTerm and Claude Code, all through files in ~/.okiterm:
 /// - claude is started with `--settings ~/.okiterm/claude-settings.json`, which adds a status line
-///   and Notification/Stop hooks for that run only (the user's ~/.claude/settings.json is untouched).
+///   and hooks (prompt, tool, notification, stop) for that run only (the user's ~/.claude/settings.json is untouched).
 /// - The status line script saves Claude's status JSON to state/<tab>.json, then runs the user's
 ///   own status line so it still shows inside Claude.
-/// - The hook script saves the event to state/<tab>.event; the app picks it up and notifies.
+/// - The hook script saves each event to state/<tab>.<pid>.event; the app picks them up, tracks what
+///   claude is doing in the tab, and notifies.
 /// Each tab's shell gets OKITERM_TAB=<id> so the scripts know which file to write.
 enum ClaudeBridge {
     static let dir = home.appendingPathComponent(".okiterm")
@@ -58,7 +59,6 @@ enum ClaudeBridge {
     static func statusURL(_ tab: UUID) -> URL { stateDir.appendingPathComponent("\(tab).json") }
     /// Newest status from any tab: usage limits are per account, so every tab can show them.
     static let lastStatusURL = stateDir.appendingPathComponent("last.json")
-    static func eventURL(_ tab: UUID) -> URL { stateDir.appendingPathComponent("\(tab).event") }
 
     /// Writes the scripts on every launch so they always match this build.
     static func install() {
@@ -120,8 +120,11 @@ enum ClaudeBridge {
             """,
             hook: """
             #!/bin/sh
-            # okiTerm: leave Notification/Stop events for the app to pick up.
-            [ -n "$OKITERM_TAB" ] && cat > "$HOME/.okiterm/state/$OKITERM_TAB.event"
+            # okiTerm: leave hook events for the app to pick up. One file each, renamed when complete, so
+            # none overwrites another or is read half-written. Prints nothing: claude would read it.
+            [ -n "$OKITERM_TAB" ] || exit 0
+            f="$HOME/.okiterm/state/$OKITERM_TAB.$$"
+            cat > "$f.tmp" && mv "$f.tmp" "$f.event"
             exit 0
             """,
         ]
@@ -175,7 +178,7 @@ enum ClaudeBridge {
         let hookEntry: [[String: Any]] = [["hooks": [["type": "command", "command": "sh '\(hook)'", "timeout": 5]]]]
         let settings: [String: Any] = [
             "statusLine": ["type": "command", "command": "sh '\(statusline)'"],
-            "hooks": ["Notification": hookEntry, "Stop": hookEntry],
+            "hooks": ["UserPromptSubmit": hookEntry, "PostToolUse": hookEntry, "Notification": hookEntry, "Stop": hookEntry],
         ]
         if let data = try? JSONSerialization.data(withJSONObject: settings, options: .prettyPrinted) {
             try? data.write(to: URL(fileURLWithPath: settingsPath))
@@ -229,6 +232,7 @@ struct ClaudeStatus {
     func string(_ path: String...) -> String? { value(path) as? String }
 
     var model: String? { string("model", "display_name") }
+    var modelID: String? { string("model", "id") }
     var projectDir: String? { string("workspace", "project_dir") }
     var contextPercent: Double? { number("context_window", "used_percentage") }
     var contextTokens: Double? { number("context_window", "total_input_tokens") }
@@ -256,13 +260,25 @@ struct ClaudeStatus {
 struct ClaudeEvent: Decodable {
     var hookEventName: String?
     var message: String?
+    var notificationType: String?
+    var agentId: String? // set when a subagent fired it
+    var at: Date?        // filled in by take()
 
-    static func take(_ url: URL) -> ClaudeEvent? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        try? FileManager.default.removeItem(at: url)
+    /// A tab's waiting events, oldest first; their files are removed.
+    static func take(_ tab: UUID) -> [ClaudeEvent] {
+        let fm = FileManager.default
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return try? decoder.decode(ClaudeEvent.self, from: data)
+        return ((try? fm.contentsOfDirectory(at: ClaudeBridge.stateDir, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.lastPathComponent.hasPrefix(tab.uuidString + ".") && $0.pathExtension == "event" }
+            .map { ($0, (try? fm.attributesOfItem(atPath: $0.path)[.modificationDate]) as? Date ?? .distantPast) }
+            .sorted { $0.1 < $1.1 }
+            .compactMap { url, date in
+                defer { try? fm.removeItem(at: url) }
+                var event = (try? Data(contentsOf: url)).flatMap { try? decoder.decode(ClaudeEvent.self, from: $0) }
+                event?.at = date
+                return event
+            }
     }
 }
 

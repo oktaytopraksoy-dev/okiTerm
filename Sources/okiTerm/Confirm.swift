@@ -1,8 +1,16 @@
 import AppKit
 import SwiftUI
 
+/// Runs `action` once the current SwiftUI action has returned. termConfirm must not be called from inside one:
+/// SwiftUI queues the dialog's button actions behind it, so neither button nor Return/Esc would ever fire.
+/// RunLoop, not DispatchQueue.main: the main queue does not drain while a modal runs inside one of its blocks.
+@MainActor
+func afterUIEvent(_ action: @escaping @MainActor () -> Void) {
+    RunLoop.main.perform { MainActor.assumeIsolated { action() } }
+}
+
 /// Terminal-styled yes/no dialog in place of NSAlert. Blocks like runModal; true = confirmed.
-/// Return = ok, Esc = cancel.
+/// Return = ok, Esc = cancel. From a SwiftUI button, wrap the call in afterUIEvent.
 @MainActor
 func termConfirm(_ title: String, detail: String, ok: String) -> Bool {
     var result = false
