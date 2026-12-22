@@ -306,28 +306,6 @@ func imageRef(in line: String, at index: Int) -> Int? {
     return nil
 }
 
-// Full model IDs for `claude --model` / `/model` (aliases only reach the newest of each line).
-// ponytail: hand-kept list, update when models ship/retire (platform.claude.com/docs/en/models/overview).
-let models = [
-    "claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
-    "claude-fable-5-1", "claude-fable-5", "claude-opus-5", "claude-sonnet-5",
-    "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-4-6",
-    "claude-opus-4-5", "claude-haiku-4-5",
-]
-let defaultModel = "claude-opus-5-5"
-
-/// `claude-opus-4-5` → `opus 4.5`, matching claude's display name ("Opus 4.5").
-func modelLabel(_ id: String) -> String {
-    let parts = id.split(separator: "-").dropFirst() // drop "claude"
-    return "\(parts.first ?? "") \(parts.dropFirst().joined(separator: "."))"
-}
-
-/// Model ID for a display name claude reports; longest label wins so "Opus 5.5" isn't read as "opus 5".
-func modelID(displayName: String) -> String? {
-    let name = displayName.lowercased()
-    return models.filter { name.contains(modelLabel($0)) }.max { modelLabel($0).count < modelLabel($1).count }
-}
-
 /// Images claude was sent in a session, by their `[Image #N]` number: each user message in the
 /// transcript lists its numbers in `imagePasteIds` and carries the images, in that order, as base64.
 /// Covers ⌃V pastes and drops alike, and numbering that restarts with each session.

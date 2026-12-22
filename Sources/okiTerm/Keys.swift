@@ -36,7 +36,7 @@ enum Action: String, CaseIterable, Codable {
         case .toggleEye: L("Gözü (greg) aç/kapat", "Show/hide the eye (greg)")
         case .toggleTodo: L("Todo çekmecesi (aç/geç)", "Todo drawer (open/focus)")
         case .settings: L("Ayarlar (aç/kapat)", "Settings (open/close)")
-        case .startClaude: L("Claude'u başlat", "Start Claude")
+        case .startClaude: L("CLI'ı başlat (claude, codex…)", "Start the CLI (claude, codex…)")
         case .openFolder: L("Klasör aç", "Open folder")
         case .fontBigger: L("Yazıyı büyüt", "Bigger text")
         case .fontSmaller: L("Yazıyı küçült", "Smaller text")
@@ -300,7 +300,7 @@ struct KeyboardSettings: View {
         .frame(width: 480).frame(maxHeight: 600)
         .overlay(Rectangle().stroke(Ansi.line, lineWidth: 1))
         .shadow(color: .black, radius: 20)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(Theme.current.light ? .light : .dark)
         .onDisappear { keymap.recording = nil }
     }
 }
@@ -356,7 +356,7 @@ private struct EyeColorRow: View {
             }
             .padding(.horizontal, 4)
             // Live preview: looks at the mouse, click to blink (sharingan types also spin).
-            GregView(colorIndex: eyeColor, style: eyeStyle, cols: 100, rows: 40, fontSize: 5).fixedSize()
+            GregView(colorIndex: eyeColor, style: eyeStyle, cols: 100, rows: 40, fontSize: 5).fixedSize().background(Color.black)
                 .frame(maxWidth: .infinity)
             if EyeStyle.named(eyeStyle) == nil {
                 HStack(spacing: 0) {
@@ -369,7 +369,7 @@ private struct EyeColorRow: View {
                 .onTapGesture { eyeColor = (eyeColor + 1) % Greg.colors.count }
             }
             HStack(spacing: 0) {
-                Text(L("claude açılınca gözü kapat", "hide the eye while claude runs")).foregroundStyle(Ansi.white)
+                Text(L("CLI açılınca gözü kapat", "hide the eye while a CLI runs")).foregroundStyle(Ansi.white)
                 Spacer()
                 Text(hideEyeInClaude ? "[✓]" : "[ ]").foregroundStyle(hideEyeInClaude ? Ansi.green : Ansi.dim)
             }
@@ -412,7 +412,7 @@ private struct BindingRow: View {
             Text(action.title).foregroundStyle(Ansi.white)
             Spacer()
             if recording {
-                Text(L("[ tuşa bas… ]", "[ press keys… ]")).foregroundStyle(Color.black).background(Ansi.cyan)
+                Text(L("[ tuşa bas… ]", "[ press keys… ]")).foregroundStyle(Ansi.onAccent).background(Ansi.cyan)
             } else if let s = keymap.bindings[action] {
                 Text("[ \(s.display) ]").foregroundStyle(Ansi.cyan)
             } else {

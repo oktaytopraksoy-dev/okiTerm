@@ -161,7 +161,7 @@ final class DropTerminal: LocalProcessTerminalView {
     private static func thumb(_ image: NSImage, number: Int, frame: CGRect, font: NSFont) -> NSView {
         let box = NSView(frame: frame)
         box.wantsLayer = true
-        box.layer?.backgroundColor = NSColor.black.cgColor
+        box.layer?.backgroundColor = Theme.background.cgColor
         let side = frame.height - 2
         let square = CALayer()
         square.frame = CGRect(x: 1, y: 1, width: side, height: side)
@@ -172,7 +172,7 @@ final class DropTerminal: LocalProcessTerminalView {
         box.layer?.addSublayer(square)
         let label = NSTextField(labelWithString: "#\(number)")
         label.font = font
-        label.textColor = NSColor(hex: 0x3DA9FF)
+        label.textColor = NSColor(hex: Theme.palette[12])
         label.sizeToFit()
         label.frame.origin = CGPoint(x: side + 5, y: (frame.height - label.frame.height) / 2)
         box.addSubview(label)

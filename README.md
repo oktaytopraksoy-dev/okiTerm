@@ -1,37 +1,69 @@
 # okiTerm
 
-macOS terminal with a Claude Code side panel: usage limits, session cost/context, per-project
-skills and plugins, a marketplace search, and notifications when Claude finishes or waits.
-Near the usage limit it can continue the same session on a second Claude account, or hand off
-to Codex with a summary.
+A macOS terminal for coding CLIs: Claude Code, Codex, opencode, Gemini CLI and pi.
 
-Also: split panes (⌘D right, ⇧⌘D down, ⇧⌘G shows all tabs of the project together), tabs and claude sessions that come back after a relaunch,
-what each session is doing (`▸` working, `✓` your turn, `!` needs approval), a list of all running
-sessions, running subagents, git changes with diffs, Codex limits, and a stream mode (⇧⌘H) that hides
-emails, project names and paths in okiTerm's own UI (not what programs print in the terminal).
+- **Side panel:** model, context, cost, git changes with diffs, and every running session with what it is doing
+  (`▸` working, `✓` your turn, `!` needs approval). A notification when one finishes or waits.
+- **Tabs come back** after a relaunch, with the sessions that ran in them.
+- **Split panes:** ⌘D right, ⇧⌘D down, ⇧⌘G puts all tabs of a project on one screen.
+- **With Claude Code also:** usage limits, subagents, skills and plugins per project, a marketplace search. Near the
+  usage limit it can continue the session on a second account, or hand it to Codex with a summary.
+- **Looks:** dark and light color schemes, and an ASCII eye that follows the mouse, in many styles.
+- **Stream mode** (⇧⌘H) hides emails, project names and paths in okiTerm's own UI (not what programs print in the
+  terminal).
 
 The interface is in Turkish and English: it follows your macOS language, and can be switched in settings (⌘,).
 
-## Requirements
+## Install
 
-- macOS 14+
-- [Claude Code](https://claude.com/claude-code) (`claude` on your `PATH`)
-- Optional: [Codex CLI](https://github.com/openai/codex) for the Codex handoff
+```sh
+curl -fsSL https://raw.githubusercontent.com/oktaytopraksoy-dev/okiTerm/main/install.sh | sh
+```
+
+Needs macOS 14 or later, on Apple silicon or Intel. Run it again to update. It downloads `okiTerm.dmg` from the
+[latest release](https://github.com/oktaytopraksoy-dev/okiTerm/releases/latest), checks its SHA-256 and copies the app to
+`/Applications`.
+
+You can also download the DMG yourself. The app is ad-hoc signed, not notarized, so macOS blocks a copy downloaded
+with a browser the first time: allow it in System Settings > Privacy & Security > Open Anyway.
+
+Then install any of the CLIs above; okiTerm finds them the way your shell does (npm, nvm, Homebrew, native).
+
+## What works with which CLI
+
+| | Claude Code | Codex | opencode | Gemini CLI | pi |
+|---|---|---|---|---|---|
+| Start, model list, reopen the session | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Working / your turn, notification when done | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Needs approval | ✓ | – | – | – | – |
+| Context | % | % | tokens | tokens | tokens |
+| Cost | ✓ | – | ✓ | – | ✓ |
+| Usage limits | ✓ | ✓ | – | – | – |
+| Effort | ✓ | ✓ | – | – | ✓ |
+| Second account, subagents, skills, marketplace | ✓ | – | – | – | – |
+
+Claude Code is the one used daily. Gemini CLI and pi support follows their documented file formats and has not been
+tried with the real programs yet; please open an issue if something is off.
+
+Two tabs running the same CLI (other than Claude) in the same folder can be told apart only by when their
+sessions started. To add a CLI, write an `AgentCLI` in `Sources/okiTerm/Agents.swift`.
 
 ## Build
 
-Needs Swift 5.9+ (Xcode or Command Line Tools).
+Needs Swift 6.2 or later (Xcode 26, or its Command Line Tools), because SwiftTerm does. With an older Xcode, install
+the release instead.
 
 ```sh
 ./build.sh        # builds okiTerm.app next to the script
 ./build.sh run    # builds and opens it
+./build.sh dmg    # Apple silicon + Intel, packed as okiTerm.dmg
 ```
+
+GitHub Actions builds and checks every push to `main` and every pull request. Pushing a version tag (`git tag v0.2.0 && git push
+origin v0.2.0`) publishes a release with the DMG.
 
 Version comes from the latest git tag (`git tag v0.2.0`), build number from the commit count.
 Icon: `swift Icon/make-icon.swift` regenerates `Icon/AppIcon.icns`.
-
-The app is ad-hoc signed, not notarized. A build you made yourself opens normally; a downloaded
-copy is blocked by Gatekeeper until you run `xattr -cr okiTerm.app`.
 
 ## How it talks to Claude
 
@@ -44,7 +76,7 @@ Everything goes through files in `~/.okiterm` (rewritten on every launch):
 | `hook.sh` | Saves each hook event to `state/<tab>.<pid>.event`; the app turns them into the session state and notifications. |
 | `zsh/`, `bashrc` | Shell startup: load your own files, then wrap `claude` to add `--settings`. fish gets the wrapper via `fish -C`. |
 | `keybindings.json` | Your shortcuts (edit in Settings, ⌘,). |
-| `skills/` | Personal skill library for "kütüphaneden ekle". |
+| `skills/` | Personal skill library for "add from library". |
 | `libraries.txt` | More skill library folders, one per line (`~` ok, `#` comments). |
 
 Each tab's shell gets `OKITERM_TAB=<id>` so the scripts know which file to write.

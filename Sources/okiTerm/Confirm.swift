@@ -20,7 +20,7 @@ func termConfirm(_ title: String, detail: String, ok: String) -> Bool {
     panel.titlebarAppearsTransparent = true
     for b in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { panel.standardWindowButton(b)?.isHidden = true }
     panel.backgroundColor = Theme.background
-    panel.appearance = NSAppearance(named: .darkAqua)
+    panel.appearance = NSAppearance(named: Theme.current.light ? .aqua : .darkAqua)
     panel.isMovableByWindowBackground = true
 
     let view = NSHostingView(rootView: ConfirmView(title: title, detail: detail, ok: ok) { result = $0; NSApp.stopModal() })

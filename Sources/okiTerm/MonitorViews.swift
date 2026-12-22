@@ -22,12 +22,12 @@ extension ClaudeState {
     }
 }
 
-/// Every tab running claude: state, context, cost; click goes there. Hidden while the current tab is the only one.
+/// Every tab running a coding CLI: state, context, cost; click goes there. Hidden while the current tab is the only one.
 struct SessionsBox: View {
     @ObservedObject var tabs: Tabs
 
     var body: some View {
-        let running = Array(tabs.sessions.enumerated()).filter { $0.element.claudeActive }
+        let running = Array(tabs.sessions.enumerated()).filter { $0.element.agentActive }
         if running.contains(where: { $0.element.id != tabs.selected }) {
             Box(L("oturumlar", "sessions"), color: Ansi.blue) {
                 ForEach(running, id: \.element.id) { i, s in
@@ -50,7 +50,7 @@ private struct SessionRow: View {
                 Text(session.shownTitle).foregroundStyle(current ? Ansi.white : Ansi.text).lineLimit(1).truncationMode(.middle)
             }
             HStack(spacing: 0) {
-                Text("  " + session.state.label).foregroundStyle(session.state.color)
+                Text("  " + (session.claudeActive ? "" : "\(session.active?.id ?? "") · ") + session.state.label).foregroundStyle(session.state.color)
                 Spacer(minLength: 4)
                 Text(session.status?.contextPercent.map { "ctx \(Int($0.rounded()))%" } ?? "").foregroundStyle(Ansi.dim)
                 Text(session.status?.cost.map { String(format: " $%.2f", $0) } ?? "").foregroundStyle(Ansi.yellow)

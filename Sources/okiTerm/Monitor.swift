@@ -73,9 +73,14 @@ struct SavedTab: Codable, Equatable {
 
     struct Resume: Codable, Equatable {
         var transcript: String, model: String?
+        var agent: String?, session: String? // another CLI than claude, and its session ID
 
         /// Shell line that reopens the session on its own account; nil when its transcript is gone.
         var command: String? {
+            if let agent {
+                guard let cli = agentCLI(agent), let session, session.wholeMatch(of: #/[A-Za-z0-9_-]+/#) != nil else { return nil }
+                return cli.resume(session, model: model)
+            }
             let id = ((transcript as NSString).lastPathComponent as NSString).deletingPathExtension
             guard UUID(uuidString: id) != nil, FileManager.default.fileExists(atPath: transcript) else { return nil }
             let config = ClaudeBridge.configDir(of: transcript)
@@ -236,15 +241,8 @@ struct CodexLimits: Equatable {
     /// ponytail: looks in the 7 newest day folders; an older session resumed today is missed.
     static func load(now: Date = Date()) -> CodexLimits? {
         let fm = FileManager.default
-        func newest(_ dir: URL) -> [URL] {
-            ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
-                .filter { Int($0.lastPathComponent) != nil }.sorted { $0.lastPathComponent > $1.lastPathComponent }
-        }
-        let root = home.appendingPathComponent(".codex/sessions")
-        let months: [URL] = newest(root).prefix(2).flatMap(newest)
-        let days: [URL] = months.prefix(3).flatMap(newest)
         var logs: [(url: URL, date: Date)] = []
-        for day in days.prefix(7) {
+        for day in CodexCLI().dayFolders(limit: 7) {
             for f in (try? fm.contentsOfDirectory(at: day, includingPropertiesForKeys: nil)) ?? [] where f.pathExtension == "jsonl" {
                 logs.append((f, (try? fm.attributesOfItem(atPath: f.path)[.modificationDate]) as? Date ?? .distantPast))
             }

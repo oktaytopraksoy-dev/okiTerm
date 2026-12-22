@@ -1,8 +1,11 @@
 #!/bin/sh
-# Builds okiTerm.app next to this script. `./build.sh run` also opens it.
+# Builds okiTerm.app next to this script. `./build.sh run` also opens it; `./build.sh dmg` builds for
+# Apple silicon and Intel and packs okiTerm.dmg (what CI publishes).
 set -e
 cd "$(dirname "$0")"
-swift build -c release
+if [ "$1" = dmg ]; then ARCHS="--arch arm64 --arch x86_64"; else ARCHS=""; fi
+swift build -c release $ARCHS
+BIN="$(swift build -c release $ARCHS --show-bin-path)"
 Checks/run.sh
 
 # Version = latest git tag (v1.2.0 -> 1.2.0), build number = commit count. Tag a release: git tag v0.2.0
@@ -15,7 +18,7 @@ bundle() {
   APP="$1.app"
   rm -rf "$APP"
   mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-  cp ".build/release/$1" "$APP/Contents/MacOS/"
+  cp "$BIN/$1" "$APP/Contents/MacOS/"
   cp Icon/AppIcon.icns "$APP/Contents/Resources/" # regenerate: swift Icon/make-icon.swift
   cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -39,6 +42,16 @@ PLIST
 }
 
 bundle okiTerm dev.oktay.okiterm
+
+if [ "$1" = dmg ]; then
+  stage="$(mktemp -d)"
+  trap 'rm -rf "$stage"' EXIT
+  ditto okiTerm.app "$stage/okiTerm.app"
+  ln -s /Applications "$stage/Applications"
+  hdiutil create -quiet -ov -volname okiTerm -srcfolder "$stage" -format UDZO okiTerm.dmg
+  shasum -a 256 okiTerm.dmg > okiTerm.dmg.sha256
+  echo "built $PWD/okiTerm.dmg"
+fi
 
 [ "$1" = run ] && open okiTerm.app
 exit 0

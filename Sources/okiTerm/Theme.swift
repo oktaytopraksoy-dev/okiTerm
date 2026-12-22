@@ -4,11 +4,12 @@ import SwiftTerm
 /// A terminal color scheme: background, text, and the 16 ANSI colors (normal 0-7, then bright 8-15).
 struct Scheme {
     let name: String, bg: UInt32, fg: UInt32, palette: [UInt32]
+    /// Light background: okiTerm's own UI switches to dark text (see Ansi).
+    var light: Bool { (bg >> 16 & 0xFF) + (bg >> 8 & 0xFF) + (bg & 0xFF) > 384 }
 }
 
 /// okiTerm's look: font, color scheme (picked in settings, kept across launches).
 enum Theme {
-    // ponytail: dark schemes only; the chrome assumes dark (preferredColorScheme, black-on-highlight text).
     static let schemes = [
         Scheme(name: "okiTerm", bg: 0x000000, fg: 0xFFFFFF, palette: [
             0x2B2B2B, 0xFF4D5E, 0x3DF58B, 0xFFE14D, 0x3DA9FF, 0xFF5EE0, 0x3DF5F0, 0xE8E8E8,
@@ -40,6 +41,19 @@ enum Theme {
         Scheme(name: "Rosé Pine", bg: 0x191724, fg: 0xE0DEF4, palette: [
             0x26233A, 0xEB6F92, 0x31748F, 0xF6C177, 0x9CCFD8, 0xC4A7E7, 0xEBBCBA, 0xE0DEF4,
             0x6E6A86, 0xEB6F92, 0x31748F, 0xF6C177, 0x9CCFD8, 0xC4A7E7, 0xEBBCBA, 0xE0DEF4]),
+        // Light. The bright colors double as okiTerm's UI colors, so they are dark enough to read on white.
+        Scheme(name: "okiTerm Light", bg: 0xFFFFFF, fg: 0x1A1A1A, palette: [
+            0x1A1A1A, 0xC4162A, 0x0B7A3B, 0x8A6100, 0x0B5CC4, 0xA3158C, 0x00707A, 0x5C5C5C,
+            0x6E6E6E, 0xC4162A, 0x0B7A3B, 0x8A6100, 0x0B5CC4, 0xA3158C, 0x00707A, 0x3A3A3A]),
+        Scheme(name: "GitHub Light", bg: 0xFFFFFF, fg: 0x1F2328, palette: [
+            0x24292F, 0xCF222E, 0x116329, 0x4D2D00, 0x0969DA, 0x8250DF, 0x1B7C83, 0x6E7781,
+            0x57606A, 0xA40E26, 0x1A7F37, 0x633C01, 0x0969DA, 0x8250DF, 0x1B7C83, 0x57606A]),
+        Scheme(name: "Solarized Light", bg: 0xFDF6E3, fg: 0x586E75, palette: [
+            0x073642, 0xDC322F, 0x859900, 0xB58900, 0x268BD2, 0xD33682, 0x2AA198, 0x657B83,
+            0x7B8A8B, 0xCB2B28, 0x647300, 0x8F6C00, 0x1F74B0, 0xC02D74, 0x1F7A73, 0x586E75]),
+        Scheme(name: "Catppuccin Latte", bg: 0xEFF1F5, fg: 0x4C4F69, palette: [
+            0x5C5F77, 0xD20F39, 0x40A02B, 0xDF8E1D, 0x1E66F5, 0xEA76CB, 0x179299, 0x6C6F85,
+            0x6C6F85, 0xD20F39, 0x2F7D1F, 0x9A5F0A, 0x1E66F5, 0xB8409A, 0x0F7077, 0x4C4F69]),
     ]
 
     static var current: Scheme {

@@ -4,9 +4,6 @@ import SwiftTerm
 import SwiftUI
 import UserNotifications
 
-// `claude --effort` / `/effort` levels.
-let efforts = ["low", "medium", "high", "xhigh", "max"]
-
 @main
 struct OkiTermApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
@@ -50,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
         ClaudeBridge.requestNotifications()
+        MainActor.assumeIsolated { AgentCatalog.shared.refresh() }
 
         // Needed when launched as a bare binary (swift run) instead of a .app bundle.
         NSApp.setActivationPolicy(.regular)
@@ -63,12 +61,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
     }
 
-    /// ⌘Q with claude running in any tab asks first.
+    /// ⌘Q with a coding CLI running in any tab asks first.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         MainActor.assumeIsolated {
-            let n = Tabs.shared.sessions.filter(\.claudeRunning).count
+            let n = Tabs.shared.sessions.filter { $0.runningAgent != nil }.count
             return n == 0 || Tabs.shared.confirm(
-                L("\(n) sekmede claude çalışıyor. Çıkılsın mı?", "Claude is running in \(n) tab(s). Quit?"),
+                L("\(n) sekmede oturum açık. Çıkılsın mı?", "Sessions are open in \(n) tab(s). Quit?"),
                 detail: L("Süren iş durur; oturumlar yeniden açılışta geri gelir.", "Work in progress stops; the sessions come back on the next launch.")) ? .terminateNow : .terminateCancel
         }
     }
@@ -198,7 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             let key = action == .togglePanel ? "showPanel" : "showEye" // same keys as the @AppStorage
             let d = UserDefaults.standard
             d.set(!(d.object(forKey: key) as? Bool ?? true), forKey: key)
-        case .startClaude: tabs.startClaude()
+        case .startClaude: tabs.startAgent()
         case .openFolder: tabs.openFolder()
         case .fontBigger: Theme.zoom(1, terms: tabs.sessions.map(\.term))
         case .fontSmaller: Theme.zoom(-1, terms: tabs.sessions.map(\.term))
@@ -290,23 +288,49 @@ final class Tabs: ObservableObject {
         }
         splits = groups.values.filter { $0.ids.count > 1 }
         if sessions.isEmpty { add() } else { select(index: d.integer(forKey: "tabSelected")) }
-        // ponytail: 1s polling of ~/.okiterm/state; switch to file watching if it ever costs anything.
+        // Session files (status, hook events, transcripts) are read when they change.
+        let paths = [ClaudeBridge.stateDir.path] + agentCLIs.flatMap(\.watched)
+        watcher = FileWatcher(paths, latency: 0.2) { changed in
+            // SQLite's shared memory file changes when we read the database too.
+            guard changed.contains(where: { !$0.hasSuffix("-shm") }) else { return }
+            MainActor.assumeIsolated { Tabs.shared.tick(files: true) }
+        }
+        // What the shells are doing has no event to wait for: which program is in front, in which
+        // folder. Two system calls per tab. Files are read here twice a minute only, for what goes stale by
+        // time alone (a limit that has reset, a silent subagent) and folders created after launch.
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
             MainActor.assumeIsolated {
                 let tabs = Tabs.shared
-                let before = tabs.sessions.map { "\($0.project?.path ?? "")|\($0.model)|\($0.claudeActive)" }
-                for s in tabs.sessions {
-                    let project = s.project
-                    s.poll(focused: NSApp.isActive && tabs.visible.contains(s.id), selected: s.id == tabs.selected)
-                    if s.project != project { tabs.regroup(s) }
-                }
-                tabs.account = tabs.pickAccount()
-                tabs.offerCodexIfNearLimit()
-                tabs.save() // every tick, so a crash loses nothing either
-                // regroup tab bar / refresh model picker
-                if tabs.sessions.map({ "\($0.project?.path ?? "")|\($0.model)|\($0.claudeActive)" }) != before { tabs.objectWillChange.send() }
+                tabs.seconds += 1
+                let slow = tabs.seconds % 30 == 0
+                tabs.tick(files: slow)
+                if slow { PanelModel.shared.reload() }
             }
         }
+    }
+    private var watcher: FileWatcher?
+    private var seconds = 0
+
+    private func tick(files: Bool) {
+        func look() -> [String] { sessions.map { "\($0.project?.path ?? "")|\($0.model ?? "")|\($0.agent.id)|\($0.agentActive)" } }
+        let before = look()
+        for s in sessions {
+            let project = s.project
+            s.poll(focused: NSApp.isActive && visible.contains(s.id), selected: s.id == selected, files: files)
+            if s.project != project { regroup(s) }
+        }
+        if files {
+            account = pickAccount()
+            offerCodexIfNearLimit()
+        }
+        save() // every tick, so a crash loses nothing either
+        if look() != before { objectWillChange.send() } // regroup tab bar / refresh model picker
+    }
+
+    /// Sessions of `agent` other tabs are in, and whether one of those tabs is in the same folder.
+    func others(than session: Session, agent: String, folder: String) -> (taken: Set<String>, shared: Bool) {
+        let rest = sessions.filter { $0 !== session && $0.active?.id == agent }
+        return (Set(rest.compactMap(\.agentSession)), rest.contains { $0.folder == folder })
     }
 
     /// A tab that moved into a project open in other tabs jumps next to them, so the bar groups it.
@@ -331,20 +355,23 @@ final class Tabs: ObservableObject {
         return session
     }
 
-    /// At the shell prompt cd's there; inside claude (where cd would be sent as a prompt) opens a new tab there.
+    /// At the shell prompt cd's there; inside a coding CLI (where cd would be sent as a prompt) opens a new tab there.
     func openFolder() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         guard let session = current, panel.runModal() == .OK, let url = panel.url else { return }
-        if session.claudeRunning { add(directory: url.path); return }
+        if session.runningAgent != nil { add(directory: url.path); return }
         session.send("cd '" + url.path.replacingOccurrences(of: "'", with: "'\\''") + "'\r")
     }
 
-    /// Starts claude here, or in a new tab in the same folder if this one already runs it.
-    func startClaude() {
-        if current?.claudeRunning == true { add() }
-        current?.startClaude()
+    /// Starts the tab's CLI here, or in a new tab in the same folder if one is running already.
+    func startAgent() {
+        if let current, current.runningAgent != nil {
+            let agent = current.agent
+            add().agent = agent
+        }
+        current?.startAgent()
     }
 
     /// Claude limit near: new tab in the last Claude session's folder, which summarizes that session
@@ -383,7 +410,7 @@ final class Tabs: ObservableObject {
     /// account (fresher usage numbers); with two accounts running it alone made the panel flip.
     private func pickAccount() -> ClaudeStatus? {
         let last = ClaudeStatus.load(ClaudeBridge.lastStatusURL)
-        guard let mine = current?.status else { return last }
+        guard let mine = current?.claudeStatus else { return last }
         guard let last else { return mine }
         return ClaudeBridge.configDir(of: mine.transcriptPath) == ClaudeBridge.configDir(of: last.transcriptPath) ? last : mine
     }
@@ -418,7 +445,7 @@ final class Tabs: ObservableObject {
         let d = UserDefaults.standard
         let tabs = sessions.compactMap { s -> SavedTab? in
             let resume = s.resumeInfo
-            // claude finds a session by the folder it was started in.
+            // the CLIs find a session by the folder it was started in.
             guard let dir = (resume != nil ? s.status?.projectDir : nil) ?? s.directory else { return nil }
             let group = splits.firstIndex { $0.ids.contains(s.id) }
             return SavedTab(dir: dir, resume: resume, split: group, stacked: group.map { splits[$0].stacked })
@@ -436,7 +463,7 @@ final class Tabs: ObservableObject {
     }
 
     func close(_ session: Session) {
-        if session.claudeRunning && !confirm(L("Bu sekmede claude çalışıyor. Kapatılsın mı?", "Claude is running in this tab. Close it?")) { return }
+        if let cli = session.runningAgent, !confirm(L("Bu sekmede \(cli.id) çalışıyor. Kapatılsın mı?", "\(cli.name) is running in this tab. Close it?")) { return }
         remove(session) // first, so the terminate callback finds nothing to remove
         session.term.terminate()
     }
@@ -454,9 +481,9 @@ final class Tabs: ObservableObject {
         if selected == session.id { select(mates.last ?? sessions[min(index, sessions.count - 1)].id) }
     }
 
-    /// Asks before killing a running claude session. True = go ahead.
+    /// Asks before killing a running session. True = go ahead.
     func confirm(_ message: String, detail: String? = nil) -> Bool {
-        termConfirm(message, detail: detail ?? L("Claude oturumu sonlanır, yarım kalan iş kaybolur.", "The Claude session ends and unfinished work is lost."), ok: L("Kapat", "Close"))
+        termConfirm(message, detail: detail ?? L("Oturum sonlanır, yarım kalan iş kaybolur.", "The session ends and unfinished work is lost."), ok: L("Kapat", "Close"))
     }
 
     func select(_ id: Session.ID) {
@@ -490,7 +517,14 @@ final class Session: ObservableObject, Identifiable {
     let term: LocalProcessTerminalView = DropTerminal(frame: .zero)
     @Published var title = "zsh"
     @Published private(set) var status: ClaudeStatus?
-    @Published private(set) var claudeActive = false // refreshed by poll(), drives the UI
+    @Published private(set) var active: (any AgentCLI)? // CLI running here; refreshed by poll(), drives the UI
+    var agentActive: Bool { active != nil }
+    var claudeActive: Bool { active?.id == "claude" }
+    private(set) var agentSession: String? // session ID of a CLI other than claude
+    private var agentFile = (path: "", date: Date.distantPast)
+    private var agentSince = Date()        // when that CLI was started
+    private var lastAgent = "claude"       // whose numbers `status` holds
+    var claudeStatus: ClaudeStatus? { lastAgent == "claude" ? status : nil }
     @Published private(set) var project: URL?          // project folder of the tab's current dir
     @Published private(set) var attention = false    // Claude finished or is waiting for you
     @Published private(set) var state = ClaudeState.none
@@ -513,7 +547,7 @@ final class Session: ObservableObject, Identifiable {
         env["OKITERM_TAB"] = id.uuidString
         env["OKITERM_USER_STATUSLINE"] = ClaudeBridge.userStatusLine
         // zsh reads its startup files from ~/.okiterm/zsh first (see ClaudeBridge.install).
-        env["OKITERM_USER_ZDOTDIR"] = env["ZDOTDIR"] ?? NSHomeDirectory()
+        env["OKITERM_USER_ZDOTDIR"] = env["ZDOTDIR"] ?? home.path
         env["ZDOTDIR"] = ClaudeBridge.dir.appendingPathComponent("zsh").path
         let shell = env["SHELL"] ?? "/bin/zsh"
         // Login shell so PATH from the user's profile is loaded (Finder launches get a bare PATH).
@@ -529,28 +563,34 @@ final class Session: ObservableObject, Identifiable {
             environment: env.map { "\($0.key)=\($0.value)" },
             // A leading "-" in argv0 makes bash a login shell, which skips --rcfile.
             execName: (args.first == "--rcfile" ? "" : "-") + (shell as NSString).lastPathComponent,
-            currentDirectory: directory ?? NSHomeDirectory()
+            currentDirectory: directory ?? home.path
         )
     }
 
     func send(_ text: String) { term.send(txt: text) }
 
-    /// Title for okiTerm's own UI: claude names it after the task, so stream mode hides it.
-    var shownTitle: String { StreamMode.hide(title, as: claudeActive ? "claude" : "zsh") }
+    /// Title for okiTerm's own UI: the CLI names it after the task, so stream mode hides it.
+    var shownTitle: String { StreamMode.hide(title, as: active?.id ?? "zsh") }
 
-    // MARK: Reopening the claude session after a relaunch
+    // MARK: Reopening the session after a relaunch
 
-    private var pendingResume: SavedTab.Resume? // asked for, claude hasn't reported a session yet
+    private var pendingResume: SavedTab.Resume? // asked for, the CLI hasn't reported a session yet
 
     func resume(_ saved: SavedTab.Resume) {
         guard let command = saved.command else { return }
         pendingResume = saved
+        if let cli = agentCLI(saved.agent) { agent = cli; agentSession = saved.session }
         send(command + "\r") // the PTY buffers it until the shell prompt is up
     }
 
-    /// The claude session to bring back next time, if one is running here now.
+    /// The session to bring back next time, if one is running here now.
     var resumeInfo: SavedTab.Resume? {
-        guard claudeRunning, let t = status?.transcriptPath, status?.sessionId != nil else { return pendingResume }
+        let running = runningAgent
+        if let running, running.id != "claude" {
+            guard running.id == lastAgent, let agentSession, status != nil else { return pendingResume }
+            return SavedTab.Resume(transcript: "", model: status?.modelID, agent: running.id, session: agentSession)
+        }
+        guard running != nil, lastAgent == "claude", let t = status?.transcriptPath, status?.sessionId != nil else { return pendingResume }
         return SavedTab.Resume(transcript: t, model: status?.modelID)
     }
 
@@ -561,15 +601,10 @@ final class Session: ObservableObject, Identifiable {
         stateSince = Date()
     }
 
-    /// Asks the PTY which process is in the foreground, so we always know if claude is
+    /// Asks the PTY which process is in the foreground, so we always know if a CLI is
     /// really running (it may have exited with /exit or Ctrl+C).
-    var claudeRunning: Bool {
-        guard let pgid = foregroundPid else { return false }
-        var buf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-        guard proc_pidpath(pgid, &buf, UInt32(buf.count)) > 0 else { return false }
-        // Native install runs as ~/.local/share/claude/versions/<ver>.
-        return String(cString: buf).contains("claude")
-    }
+    var runningAgent: (any AgentCLI)? { foregroundPid.flatMap(agentCLI(of:)) }
+    var claudeRunning: Bool { runningAgent?.id == "claude" }
 
     /// Process group in the terminal's foreground: the shell, or whatever it is running.
     private var foregroundPid: pid_t? {
@@ -578,65 +613,102 @@ final class Session: ObservableObject, Identifiable {
         return pgid > 0 ? pgid : nil
     }
 
-    /// Current folder of whatever runs in the foreground (shell or claude).
+    /// Current folder of whatever runs in the foreground (shell or CLI).
     var directory: String? { foregroundPid.flatMap(cwd(of:)) }
 
-    /// This tab's model; new tabs start with the last one picked anywhere.
-    var model = UserDefaults.standard.string(forKey: "model").flatMap { models.contains($0) ? $0 : nil } ?? defaultModel
-    private var seenModel: String? // last model name claude reported, to spot a `/model` typed by hand
+    /// The CLI this tab starts. New tabs get the last one picked anywhere.
+    var agent: any AgentCLI = agentCLI(UserDefaults.standard.string(forKey: "agent")) ?? ClaudeCLI()
 
-    func startClaude() {
-        if claudeRunning { return NSSound.beep() }
-        let e = effort.map { " --effort \($0)" } ?? ""
-        send("claude --model \(model)\(e)\r") // the zsh `claude` wrapper adds okiTerm's --settings
+    func pick(_ cli: any AgentCLI) {
+        agent = cli
+        UserDefaults.standard.set(cli.id, forKey: "agent")
     }
 
-    /// nil = claude's default. Like the model, new tabs start with the last one picked.
-    var effort = UserDefaults.standard.string(forKey: "effort")
+    /// This tab's model and effort per CLI; new tabs start with the last ones picked. nil = the CLI's default.
+    private var models: [String: String] = [:]
+    private var efforts: [String: String] = [:]
+    private var seenModel: String? // last model reported, to spot a `/model` typed by hand
+    private static func key(_ name: String, _ cli: String) -> String { cli == "claude" ? name : "\(name).\(cli)" }
 
+    var model: String? {
+        if let mine = models[agent.id] { return mine }
+        let list = AgentCatalog.shared.models[agent.id] ?? []
+        let last = UserDefaults.standard.string(forKey: Self.key("model", agent.id))
+        if let last, list.isEmpty || list.contains(where: { $0.id == last }) { return last } // else retired
+        return agent.id == "claude" ? list.first?.id : nil
+    }
+    var effort: String? { efforts[agent.id] ?? UserDefaults.standard.string(forKey: Self.key("effort", agent.id)) }
+
+    func startAgent() {
+        if runningAgent != nil { return NSSound.beep() }
+        send(agent.start(model: model, effort: effort) + "\r") // the shell's `claude` wrapper adds okiTerm's --settings
+    }
+
+    /// Claude switches in place; the others take it from the next start (their /model opens a list of their own).
     func switchEffort(_ effort: String) {
-        self.effort = effort
-        UserDefaults.standard.set(effort, forKey: "effort")
+        efforts[agent.id] = effort
+        UserDefaults.standard.set(effort, forKey: Self.key("effort", agent.id))
         if claudeRunning { runSlash("/effort \(effort)") }
     }
 
-    /// Inside a running claude session `/model x` switches in place.
-    func switchModel(_ model: String) {
-        self.model = model
-        UserDefaults.standard.set(model, forKey: "model")
-        if claudeRunning { send("/model \(model)\r") }
+    func switchModel(_ model: String?) {
+        models[agent.id] = model
+        UserDefaults.standard.set(model, forKey: Self.key("model", agent.id))
+        if claudeRunning, let model { send("/model \(model)\r") }
     }
 
-    /// Runs a slash command in claude. Ctrl+U first clears a half-typed line so it isn't glued on.
+    /// Runs a slash command in the CLI. Ctrl+U first clears a half-typed line so it isn't glued on.
     func runSlash(_ command: String) {
-        guard claudeRunning else { return NSSound.beep() }
+        guard runningAgent != nil else { return NSSound.beep() }
         send("\u{15}\(command)\r")
     }
 
-    /// Called every second: refresh panel data and pick up hook events.
-    func poll(focused: Bool, selected: Bool) {
-        let running = claudeRunning
-        if claudeActive && !running { pendingResume = nil } // closed by the user
-        if running != claudeActive { claudeActive = running }
-        // Kept after claude exits, so the summary still shows the last session's numbers.
-        status = ClaudeStatus.load(ClaudeBridge.statusURL(id))
-        if running, status != nil { pendingResume = nil }
-        // Only on a change claude reports, so a pick in the picker isn't undone before claude catches up.
-        if let name = status?.model, name != seenModel {
-            seenModel = name
-            if let id = modelID(displayName: name) { model = id }
+    /// Called every second for what runs here, and with `files` when a session file has changed.
+    func poll(focused: Bool, selected: Bool, files: Bool) {
+        let pid = foregroundPid
+        let running = pid.flatMap(agentCLI(of:))
+        let here = pid.flatMap(cwd(of:))
+        if here != folder { folder = here }
+        if focused, attention { attention = false }
+
+        let changed = running?.id != active?.id
+        if changed {
+            if running == nil { pendingResume = nil } // closed by the user
+            if active != nil || agentSession != pendingResume?.session { agentSession = nil }
+            agentFile = ("", .distantPast)
+            active = running
+            if let running, let pid {
+                agent = running // typed by hand: the bar follows
+                lastAgent = running.id
+                agentSince = startTime(of: pid) ?? Date()
+                status = nil
+            }
+        }
+        defer {
+            let root = ((running != nil ? status?.projectDir : nil) ?? here).map(projectRoot)
+            if root != project { project = root }
+        }
+        let written = running != nil && !agentFile.path.isEmpty && modified(agentFile.path) != agentFile.date
+        guard files || changed || written else { return }
+
+        if let running, running.id != "claude" {
+            follow(running, folder: here ?? "", focused: focused)
+        } else if lastAgent == "claude" {
+            // Kept after claude exits, so the summary still shows the last session's numbers.
+            status = ClaudeStatus.load(ClaudeBridge.statusURL(id))
+            if running != nil, let t = status?.transcriptPath { agentFile = (t, modified(t)) } // esc shows only there
+        }
+        if running != nil, status != nil { pendingResume = nil }
+        // Only on a change the CLI reports, so a pick in the picker isn't undone before it catches up.
+        if running != nil, let reported = status?.modelID, reported != seenModel {
+            seenModel = reported
+            models[lastAgent] = String(reported.prefix { $0 != "[" }) // without claude's "[1m]"
         }
 
-        let here = foregroundPid.flatMap(cwd(of:))
-        if here != folder { folder = here }
-        let dir = (running ? status?.projectDir : nil) ?? here
-        let root = dir.map(projectRoot)
-        if root != project { project = root }
-
-        if focused, attention { attention = false }
+        guard running == nil || running?.id == "claude" else { return }
         let events = ClaudeEvent.take(id)
-        update(events, running: running)
-        let live = selected && running ? status?.transcriptPath.map { Subagent.scan(transcript: $0) } : nil
+        update(events, running: running != nil)
+        let live = selected && running != nil ? status?.transcriptPath.map { Subagent.scan(transcript: $0) } : nil
         if (live?.running ?? []) != agents.running || (live?.finished ?? 0) != agents.finished { agents = live ?? ([], 0) }
 
         guard !focused, state != .working, let event = events.last(where: {
@@ -649,6 +721,26 @@ final class Session: ObservableObject, Identifiable {
             title: waiting ? L("Claude seni bekliyor", "Claude is waiting for you") : L("Claude bitirdi", "Claude finished"),
             body: shownTitle + (waiting ? " — \(event.message ?? "")" : "")
         )
+    }
+
+    /// A CLI without hooks: its session file says what it is doing.
+    private func follow(_ cli: any AgentCLI, folder: String, focused: Bool) {
+        // A second of slack: clocks in the files and the kernel's start time differ slightly.
+        var all = cli.sessions(cwd: folder, since: agentSince - 1)
+        if let bound = agentSession, !all.contains(where: { $0.id == bound }) { // resumed, nothing asked yet
+            all += cli.sessions(cwd: folder, since: .distantPast).filter { $0.id == bound }
+        }
+        let others = Tabs.shared.others(than: self, agent: cli.id, folder: folder)
+        let found = pickSession(all, bound: agentSession, taken: others.taken, shared: others.shared)
+        if let found { agentSession = found.id; status = found.status; agentFile = (found.file, modified(found.file)) }
+        // A turn left open by an earlier run isn't being worked on.
+        let new = found.map { $0.updated < agentSince - 1 ? .yourTurn : $0.state } ?? .yourTurn
+        let finished = state == .working && new == .yourTurn
+        if new != state { state = new }
+        if !agents.running.isEmpty || agents.finished > 0 { agents = ([], 0) }
+        guard finished, !focused else { return }
+        attention = true
+        ClaudeBridge.notify(tab: id, title: L("\(cli.name) bitirdi", "\(cli.name) finished"), body: shownTitle)
     }
 
     private func update(_ events: [ClaudeEvent], running: Bool) {
@@ -696,6 +788,7 @@ struct ContentView: View {
     @AppStorage("eyeColor") private var eyeColor = 1
     @AppStorage("eyeStyle") private var eyeStyle = ""
     @AppStorage("hideEyeInClaude") private var hideEyeInClaude = true
+    @AppStorage("theme") private var theme = "" // redraws everything, light/dark included
     @ObservedObject private var panel = PanelModel.shared
     @AppStorage(Lang.key) private var language = ""
 
@@ -713,7 +806,7 @@ struct ContentView: View {
                 // greg's live eye on its own strip, in place of the ~/.zshrc banner (skipped in okiTerm).
                 if eyeVisible {
                     HStack {
-                        GregView(colorIndex: eyeColor, style: eyeStyle).fixedSize()
+                        GregView(colorIndex: eyeColor, style: eyeStyle).fixedSize().background(Color.black) // drawn for black, light themes too
                         Spacer()
                     }
                     .padding(.horizontal, 10)
@@ -781,7 +874,7 @@ struct ContentView: View {
         .animation(.easeOut(duration: 0.15), value: tabs.showSettings)
         .fontDesign(.monospaced) // panel and tabs use the terminal's font family
         .background(Ansi.bg)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(Theme.current.light ? .light : .dark)
         .navigationTitle(tabs.current?.shownTitle ?? "okiTerm")
     }
 }
@@ -797,9 +890,9 @@ extension ContentView {
         return (slot, slot.minY + line, slot.width, max(slot.height - line, 1), true)
     }
 
-    /// Eye shows unless turned off, or (with the setting on) claude is running in this tab.
+    /// Eye shows unless turned off, or (with the setting on) a CLI is running in this tab.
     var eyeVisible: Bool {
-        showEye && !(hideEyeInClaude && tabs.current?.claudeActive == true)
+        showEye && !(hideEyeInClaude && tabs.current?.agentActive == true)
     }
 }
 
@@ -850,8 +943,9 @@ struct TabBar: View {
             }
             // Shows and sets the current tab's model (each tab keeps its own).
             ModelPicker(tabs: tabs)
-            BarButton(L("klasör", "folder"), Ansi.text, help: L("Klasör aç (claude içindeyken yeni sekmede)", "Open folder (in a new tab while claude runs)"), .openFolder) { tabs.openFolder() }
-            BarButton("claude", Ansi.magenta, help: L("Claude'u başlat (çalışıyorsa yeni sekmede)", "Start Claude (in a new tab if one is running)"), .startClaude) { tabs.startClaude() }
+            BarButton(L("klasör", "folder"), Ansi.text, help: L("Klasör aç (CLI içindeyken yeni sekmede)", "Open folder (in a new tab while a CLI runs)"), .openFolder) { tabs.openFolder() }
+            let cli = tabs.current?.agent ?? ClaudeCLI()
+            BarButton(cli.id, Ansi.magenta, help: L("\(cli.name) başlat (çalışan varsa yeni sekmede)", "Start \(cli.name) (in a new tab if one is running)"), .startClaude) { tabs.startAgent() }
             BarButton("todo", panel.showTodo ? Ansi.red : Ansi.dim, help: L("Todo çekmecesi", "Todo drawer"), .toggleTodo) { panel.toggleTodo() }
             BarButton("panel", showPanel ? Ansi.cyan : Ansi.dim, help: L("Sağ panel", "Side panel"), .togglePanel) { showPanel.toggle() }
             BarButton("⚙", Ansi.text, help: L("Ayarlar", "Settings"), .settings) { tabs.showSettings.toggle() }
@@ -882,36 +976,67 @@ private struct BarButton: View {
     }
 }
 
-/// Model chip; click drops a TUI list (`▸ opus`) below it instead of a native menu.
+/// CLI, model and effort chip; click drops a TUI list (`▸ opus`) below it instead of a native menu.
 private struct ModelPicker: View {
     @ObservedObject var tabs: Tabs
+    @ObservedObject private var catalog = AgentCatalog.shared
     @State private var open = false
     @State private var hover: String?
 
     var body: some View {
-        let current = tabs.current?.model ?? defaultModel
+        let cli = tabs.current?.agent ?? ClaudeCLI()
+        let list = catalog.models[cli.id] ?? []
+        let current = tabs.current?.model
         let effort = tabs.current?.effort
-        Chip(text: "\(modelLabel(current))\(effort.map { "·\($0)" } ?? "") \(open ? "▴" : "▾")", color: Ansi.blue, hover: open)
+        let picked = list.first { $0.id == current }
+        let label = picked?.label ?? current.map(modelLabel) ?? L("varsayılan", "default")
+        let levels = picked?.efforts ?? (cli.id == "claude" ? ClaudeCLI.efforts : [])
+        Chip(text: "\(label)\(effort.map { "·\($0)" } ?? "") \(open ? "▴" : "▾")", color: Ansi.blue, hover: open)
+            .lineLimit(1)
             .padding(.leading, 4)
             .contentShape(Rectangle())
             .onTapGesture { open.toggle() }
-            .help(L("Model ve effort (bu sekme)", "Model and effort (this tab)"))
-            .overlay(alignment: .topLeading) {
+            .help(L("CLI, model ve effort (bu sekme)", "CLI, model and effort (this tab)"))
+            .overlay(alignment: .topTrailing) {
                 if open {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(models, id: \.self) { m in
-                            row(m, label: modelLabel(m), picked: m == current) { tabs.current?.switchModel(m) }
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            if catalog.installed.count > 1 {
+                                title("cli")
+                                ForEach(catalog.installed, id: \.id) { c in
+                                    row("cli:" + c.id, label: c.id, picked: c.id == cli.id, closes: false) {
+                                        // A running CLI keeps its tab; the pick is for the next start.
+                                        if tabs.current?.runningAgent == nil { tabs.current?.pick(c) } else { NSSound.beep() }
+                                    }
+                                }
+                                title("model")
+                            }
+                            if cli.id != "claude" {
+                                row("default", label: L("varsayılan", "default"), picked: current == nil) { tabs.current?.switchModel(nil) }
+                            }
+                            ForEach(list) { m in
+                                row(m.id, label: m.label, picked: m.id == current) { tabs.current?.switchModel(m.id) }
+                            }
+                            if !levels.isEmpty {
+                                title("effort")
+                                ForEach(levels, id: \.self) { e in
+                                    row("effort:" + e, label: e, picked: e == effort) { tabs.current?.switchEffort(e) }
+                                }
+                            }
+                            if cli.id != "claude", tabs.current?.agentActive == true {
+                                Text(L("sonraki açılışta geçerli", "applies on the next start")).foregroundStyle(Ansi.dim)
+                                    .padding(.horizontal, 8).padding(.top, 6)
+                            }
                         }
-                        Text("effort").foregroundStyle(Ansi.dim).padding(.horizontal, 8).padding(.top, 6)
-                        ForEach(efforts, id: \.self) { e in
-                            row(e, label: e, picked: e == effort) { tabs.current?.switchEffort(e) }
-                        }
+                        .padding(.vertical, 4)
                     }
-                    .padding(.vertical, 4)
-                    .frame(width: 120)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(width: cli.id == "claude" ? 150 : 270)
+                    .frame(maxHeight: 520)
+                    .fixedSize(horizontal: false, vertical: true)
                     .background(Ansi.bg)
                     .overlay(Rectangle().stroke(Ansi.blue.opacity(0.6), lineWidth: 1))
-                    .offset(x: 4, y: 28)
+                    .offset(y: 28)
                     .transition(.opacity)
                 }
             }
@@ -919,10 +1044,14 @@ private struct ModelPicker: View {
             .onExitCommand { open = false }
     }
 
-    private func row(_ m: String, label: String, picked: Bool, pick: @escaping () -> Void) -> some View {
+    private func title(_ text: String) -> some View {
+        Text(text).foregroundStyle(Ansi.dim).padding(.horizontal, 8).padding(.top, 6)
+    }
+
+    private func row(_ m: String, label: String, picked: Bool, closes: Bool = true, pick: @escaping () -> Void) -> some View {
         HStack(spacing: 0) {
             Text(picked ? "▸ " : "  ").foregroundStyle(Ansi.blue)
-            Text(label).foregroundStyle(picked ? Ansi.blue : hover == m ? Ansi.white : Ansi.text)
+            Text(label).foregroundStyle(picked ? Ansi.blue : hover == m ? Ansi.white : Ansi.text).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 8)
@@ -933,7 +1062,7 @@ private struct ModelPicker: View {
         .onTapGesture {
             pick()
             tabs.objectWillChange.send()
-            open = false
+            if closes { open = false }
         }
     }
 }
@@ -1016,7 +1145,7 @@ struct TabItem: View {
         let accent = grouped ? color : Ansi.cyan
         HStack(spacing: 0) {
             Text(" \(index + 1) ")
-                .foregroundStyle(selected ? Color.black : grouped ? color : Ansi.dim)
+                .foregroundStyle(selected ? Ansi.onAccent : grouped ? color : Ansi.dim)
                 .background(selected ? accent : .clear)
             if session.state != .none {
                 Text(" " + session.state.glyph).foregroundStyle(session.state.color).bold()

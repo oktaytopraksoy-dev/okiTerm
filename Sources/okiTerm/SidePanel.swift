@@ -11,17 +11,23 @@ enum Ansi {
     static var magenta: Color { c(13) }
     static var cyan: Color { c(14) }
     static var dim: Color { c(8) }
-    static var text: Color { c(7) }
-    static var white: Color { c(15) }
+    static var text: Color { Theme.current.light ? white.opacity(0.85) : c(7) }
+    /// Strongest text. The palettes' "white" is the background's color in a light theme.
+    static var white: Color { Theme.current.light ? Color(nsColor: NSColor(hex: Theme.current.fg)) : c(15) }
+    /// Text on a filled accent color.
+    static var onAccent: Color { Theme.current.light ? .white : .black }
     static var bg: Color { Color(nsColor: Theme.background) }
-    static let line = Color(nsColor: NSColor(hex: 0x3A3A3A))
+    static var line: Color { Theme.current.light ? white.opacity(0.2) : Color(nsColor: NSColor(hex: 0x3A3A3A)) }
     static let font = Font(Theme.font)
 
     /// 16 vivid project colors, far enough apart to tell neighbours apart in the tab bar.
-    static let projectColors: [Color] = [
+    private static let projectHexes: [UInt32] = [
         0x3DF5F0, 0xFF5EE0, 0xFFE14D, 0x3DF58B, 0x3DA9FF, 0xFF4D5E, 0xFF9F43, 0xA66BFF,
         0xB8F53D, 0xFF8FB1, 0x2EC4B6, 0xFFC94D, 0x7CC4FF, 0xFF7A5C, 0xD08CFF, 0x7CFFC4,
-    ].map { Color(nsColor: NSColor(hex: $0)) }
+    ]
+    private static let vivid = projectHexes.map { Color(nsColor: NSColor(hex: $0)) }
+    private static let deep = projectHexes.map { Color(nsColor: NSColor(hex: $0).blended(withFraction: 0.5, of: .black)!) } // readable on white
+    static var projectColors: [Color] { Theme.current.light ? deep : vivid }
 
     /// project path → palette index, for projects seen this run.
     @MainActor private static var assigned: [String: Int] = [:]
@@ -92,11 +98,35 @@ final class PanelModel: ObservableObject {
 
     func show(project: URL?, session: Session) {
         self.session = session
-        if project != self.project { self.project = project; git = nil; reload() }
+        if project != self.project { self.project = project; git = nil; watch(); reload() }
+    }
+
+    private var watcher: FileWatcher?
+    private var lastReload = Date.distantPast, reloadQueued = false
+
+    /// Picks up changes made outside okiTerm (by the CLIs, an editor, git).
+    private func watch() {
+        guard let project else { watcher = nil; return }
+        let shared = [".claude/settings.json", ".claude/plugins", ".claude/skills", ".okiterm/skills", ".okiterm/libraries.txt", ".codex/sessions"]
+        watcher = FileWatcher(watchRoots(of: project) + shared.map { home.appendingPathComponent($0).path }, latency: 0.5) { paths in
+            guard paths.contains(where: { !isNoise($0) }) else { return }
+            MainActor.assumeIsolated { PanelModel.shared.changed() }
+        }
+    }
+
+    /// At most one reload every 2 seconds: a build or an install touches thousands of files.
+    private func changed() {
+        guard !reloadQueued else { return }
+        reloadQueued = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, 2 - Date().timeIntervalSince(lastReload))) { [self] in
+            reloadQueued = false
+            reload()
+        }
     }
 
     func reload() {
         guard let project else { return }
+        lastReload = Date()
         let s = Skills.project(project)
         if s != skills { withAnimation(.snappy(duration: 0.2)) { skills = s } }
         library = Skills.available(for: project)
@@ -138,14 +168,14 @@ final class PanelModel: ObservableObject {
     }
 
     var items: [Item] {
-        var out = Tabs.shared.sessions.filter(\.claudeActive).map { s in
+        var out = Tabs.shared.sessions.filter(\.agentActive).map { s in
             Item(id: "tab:\(s.id)") { [unowned self] in
                 Tabs.shared.select(s.id)
                 focused = false
             }
         }
         if let session, session.status != nil {
-            out.append(Item(id: "compact") { session.runSlash("/compact") })
+            out.append(Item(id: "compact") { session.runSlash(session.agent.compact) })
         }
         guard let project else { return out }
         out.append(Item(id: "todo:add") { [unowned self] in
@@ -166,6 +196,7 @@ final class PanelModel: ObservableObject {
         for file in git?.files.prefix(GitBox.limit) ?? [] {
             out.append(Item(id: "git:\(file.path)") { [unowned self] in showDiff(file) })
         }
+        guard AgentCatalog.shared.has("claude") else { return out }
         out.append(Item(id: "create") { [unowned self] in createSkill() })
         for skill in skills {
             out.append(Item(id: "skill:\(skill.id)",
@@ -228,7 +259,8 @@ final class PanelModel: ObservableObject {
                           ok: L("Kur", "Install")) else { return }
         installing = plugin.id
         note = nil
-        Market.install(plugin, project: project) { ok, output in
+        let shell = AgentCatalog.shared.shell
+        Market.install(plugin, project: project, claude: shell.tools["claude"], path: shell.path) { ok, output in
             MainActor.assumeIsolated {
                 let model = PanelModel.shared
                 model.installing = nil
@@ -341,6 +373,7 @@ struct SidePanel: View {
     @ObservedObject var tabs: Tabs
     @ObservedObject var session: Session
     @ObservedObject private var model = PanelModel.shared
+    @ObservedObject private var catalog = AgentCatalog.shared
     @AppStorage(Lang.key) private var language = ""
 
     var body: some View {
@@ -349,16 +382,18 @@ struct SidePanel: View {
                 VStack(alignment: .leading, spacing: 14) {
                     if model.focused && model.area == .panel {
                         Text(L("↑↓ gez · ⏎ seç · ⌫ sil · / ara · esc çık", "↑↓ move · ⏎ select · ⌫ delete · / find · esc exit"))
-                            .foregroundStyle(Color.black).padding(.horizontal, 4).background(Ansi.cyan)
+                            .foregroundStyle(Ansi.onAccent).padding(.horizontal, 4).background(Ansi.cyan)
                     }
-                    usage
+                    if catalog.has("claude") || model.codex != nil { usage }
                     SessionsBox(tabs: tabs)
                     sessionSummary
                     AgentsBox(session: session)
                     if model.project != nil {
                         GitBox()
-                        skillsBox
-                        marketBox
+                        if catalog.has("claude") { // both manage Claude Code's own folders
+                            skillsBox
+                            marketBox
+                        }
                     }
                     if let note = model.note {
                         Text(note.text).foregroundStyle(note.ok ? Ansi.green : Ansi.red)
@@ -379,41 +414,15 @@ struct SidePanel: View {
         .foregroundStyle(Ansi.text)
         .onAppear { model.show(project: session.project, session: session) }
         .onChange(of: session.project) { _, p in model.show(project: p, session: session) }
-        // Pick up changes made outside okiTerm (e.g. by Claude itself).
-        .onReceive(Timer.publish(every: 3, on: .main, in: .common).autoconnect()) { _ in model.reload() }
     }
 
     // MARK: Usage (account-wide)
 
     private var usage: some View {
         Box(L("kullanım", "usage"), color: Ansi.cyan) {
-            let s = tabs.account
-            let active = ClaudeBridge.configDir(of: s?.transcriptPath)
-            KeyValue(L("hesap", "account"), ClaudeBridge.email(configDir: active).map { StreamMode.hide($0) } ?? L("giriş yok", "not logged in"), Ansi.green)
-            if s?.fiveHour == nil && s?.week == nil { Comment(L("ilk yanıttan sonra görünür", "shows after the first reply")) }
-            if let five = s?.fiveHour { Gauge(label: L("5s", "5h"), percent: five, resetsAt: s?.fiveHourReset) }
-            if let week = s?.week { Gauge(label: L("7g", "7d"), percent: week, resetsAt: s?.weekReset) }
-            let other = tabs.otherAccount
-            if s?.nearLimit != nil { // the alert asks once; these stay for "Sonra"
-                if let other {
-                    Text(L("limit yakın → \(StreamMode.hide(other.email)) ile devam ↗", "near limit → continue on \(StreamMode.hide(other.email)) ↗")).foregroundStyle(Ansi.yellow).lineLimit(1)
-                        .contentShape(Rectangle())
-                        .onTapGesture { tabs.continueOnOtherAccount() }
-                }
-                Text(L("limit yakın → Codex'e aktar ↗", "near limit → hand off to Codex ↗")).foregroundStyle(Ansi.yellow)
-                    .contentShape(Rectangle())
-                    .onTapGesture { tabs.startCodex() }
-            }
-            let otherDir = active == ClaudeBridge.mainConfigDir ? ClaudeBridge.secondConfigDir : ClaudeBridge.mainConfigDir
-            if let email = ClaudeBridge.email(configDir: otherDir) {
-                Comment(L("diğer: \(StreamMode.hide(email))", "other: \(StreamMode.hide(email))"))
-            } else if otherDir == ClaudeBridge.secondConfigDir {
-                Text(L("diğer hesap: giriş yap ↗", "other account: log in ↗")).foregroundStyle(Ansi.dim)
-                    .contentShape(Rectangle())
-                    .onTapGesture { tabs.loginSecondAccount() }
-            }
+            if catalog.has("claude") { claudeUsage }
             if let codex = model.codex {
-                Text("codex").foregroundStyle(Ansi.yellow).padding(.top, 6)
+                Text("codex").foregroundStyle(Ansi.yellow).padding(.top, catalog.has("claude") ? 6 : 0)
                 if codex.windows.isEmpty { Comment(L("güncel veri yok · codex çalışınca gelir", "no current data · shows once codex runs")) }
                 ForEach(codex.windows, id: \.minutes) { w in
                     Gauge(label: w.minutes < 1440 ? "\(w.minutes / 60)" + L("s", "h") : "\(w.minutes / 1440)" + L("g", "d"),
@@ -423,11 +432,40 @@ struct SidePanel: View {
         }
     }
 
+    @ViewBuilder private var claudeUsage: some View {
+        let s = tabs.account
+        let active = ClaudeBridge.configDir(of: s?.transcriptPath)
+        KeyValue(L("hesap", "account"), ClaudeBridge.email(configDir: active).map { StreamMode.hide($0) } ?? L("giriş yok", "not logged in"), Ansi.green)
+        if s?.fiveHour == nil && s?.week == nil { Comment(L("ilk yanıttan sonra görünür", "shows after the first reply")) }
+        if let five = s?.fiveHour { Gauge(label: L("5s", "5h"), percent: five, resetsAt: s?.fiveHourReset) }
+        if let week = s?.week { Gauge(label: L("7g", "7d"), percent: week, resetsAt: s?.weekReset) }
+        let other = tabs.otherAccount
+        if s?.nearLimit != nil { // the alert asks once; these stay for "Sonra"
+            if let other {
+                Text(L("limit yakın → \(StreamMode.hide(other.email)) ile devam ↗", "near limit → continue on \(StreamMode.hide(other.email)) ↗")).foregroundStyle(Ansi.yellow).lineLimit(1)
+                    .contentShape(Rectangle())
+                    .onTapGesture { tabs.continueOnOtherAccount() }
+            }
+            Text(L("limit yakın → Codex'e aktar ↗", "near limit → hand off to Codex ↗")).foregroundStyle(Ansi.yellow)
+                .contentShape(Rectangle())
+                .onTapGesture { tabs.startCodex() }
+        }
+        let otherDir = active == ClaudeBridge.mainConfigDir ? ClaudeBridge.secondConfigDir : ClaudeBridge.mainConfigDir
+        if let email = ClaudeBridge.email(configDir: otherDir) {
+            Comment(L("diğer: \(StreamMode.hide(email))", "other: \(StreamMode.hide(email))"))
+        } else if otherDir == ClaudeBridge.secondConfigDir {
+            Text(L("diğer hesap: giriş yap ↗", "other account: log in ↗")).foregroundStyle(Ansi.dim)
+                .contentShape(Rectangle())
+                .onTapGesture { tabs.loginSecondAccount() }
+        }
+    }
+
     // MARK: This tab's session
 
     private var sessionSummary: some View {
         Box(L("oturum", "session"), color: Ansi.magenta) {
             if let s = session.status {
+                if session.claudeStatus == nil { KeyValue("cli", session.agent.name, Ansi.magenta) }
                 KeyValue("model", s.model ?? "—", Ansi.blue)
                 Gauge(label: "ctx", percent: s.contextPercent)
                 if let used = s.contextTokens {
@@ -442,11 +480,11 @@ struct SidePanel: View {
                     Text("-\(Int(s.linesRemoved ?? 0))").foregroundStyle(Ansi.red)
                 }
                 NavRow(id: "compact") {
-                    Text("[ compact ]").foregroundStyle(session.claudeActive ? Ansi.cyan : Ansi.dim)
+                    Text("[ compact ]").foregroundStyle(session.agentActive ? Ansi.cyan : Ansi.dim)
                 }
-                if !session.claudeActive { Comment(L("son oturum · claude kapalı", "last session · claude closed")) }
+                if !session.agentActive { Comment(L("son oturum · kapalı", "last session · closed")) }
             } else {
-                Comment(session.claudeActive ? L("veri bekleniyor…", "waiting for data…") : L("bu sekmede claude yok", "no claude in this tab"))
+                Comment(session.agentActive ? L("veri bekleniyor…", "waiting for data…") : L("bu sekmede oturum yok", "no session in this tab"))
             }
         }
     }
@@ -563,7 +601,7 @@ struct TodoPanel: View {
                 VStack(alignment: .leading, spacing: 14) {
                     if model.focused && model.area == .todo {
                         Text(L("↑↓ gez · ⏎ işaretle · ⌫ sil · yaz: ekle · esc çık", "↑↓ move · ⏎ check · ⌫ delete · type: add · esc exit"))
-                            .foregroundStyle(Color.black).padding(.horizontal, 4).background(Ansi.cyan)
+                            .foregroundStyle(Ansi.onAccent).padding(.horizontal, 4).background(Ansi.cyan)
                     }
                     Box("todo", color: Ansi.red) {
                         if model.project == nil { Comment(L("proje klasörü yok", "no project folder")) }
@@ -604,7 +642,6 @@ struct TodoPanel: View {
         // Same data source as the right panel; either one keeps the model on this tab's project.
         .onAppear { model.show(project: session.project, session: session) }
         .onChange(of: session.project) { _, p in model.show(project: p, session: session) }
-        .onReceive(Timer.publish(every: 3, on: .main, in: .common).autoconnect()) { _ in model.reload() }
     }
 }
 

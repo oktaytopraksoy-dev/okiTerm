@@ -225,14 +225,17 @@ enum Market {
     }
 
     /// Runs `claude plugin install <id> --scope project` in the project folder.
-    static func install(_ plugin: MarketPlugin, project: URL, done: @escaping @Sendable (Bool, String) -> Void) {
-        // The id goes into a shell command line: allow only plain plugin-id characters.
-        guard plugin.id.range(of: #"^[A-Za-z0-9._@-]+$"#, options: .regularExpression) != nil else {
+    /// `claude` and `path` come from the user's interactive shell: npm/nvm installs aren't on zsh -l's PATH.
+    static func install(_ plugin: MarketPlugin, project: URL, claude: String?, path: String, done: @escaping @Sendable (Bool, String) -> Void) {
+        guard let claude else { return done(false, L("claude bulunamadı", "claude not found")) }
+        // Never starts with "-" or holds anything but plain plugin-id characters.
+        guard plugin.id.range(of: #"^[A-Za-z0-9._@][A-Za-z0-9._@-]*$"#, options: .regularExpression) != nil else {
             return done(false, L("geçersiz plugin adı", "invalid plugin name"))
         }
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        process.arguments = ["-lc", "claude plugin install \(plugin.id) --scope project"] // -l: user's PATH
+        process.executableURL = URL(fileURLWithPath: claude)
+        process.arguments = ["plugin", "install", plugin.id, "--scope", "project"]
+        process.environment = ProcessInfo.processInfo.environment.merging(["PATH": path]) { $1 } // npm's claude needs node
         process.currentDirectoryURL = project
         process.standardInput = FileHandle.nullDevice // never hang on a prompt
         let out = Pipe()

@@ -54,9 +54,18 @@ public enum Greg {
     public static func frame(width: Int, height: Int, lookX: Double, lookY: Double, blink: Double,
                       pupilScale: Double, iris: (inner: RGB, mid: RGB),
                       style: EyeStyle? = nil, spin: Double = 0) -> [[(Character, RGB)]] {
-        let aspect = 2.0
-        let nx = (0..<width).map { (Double($0) / Double(width - 1) * 2 - 1) * (Double(width) / (Double(height) * aspect)) }
-        let ny = (0..<height).map { Double($0) / Double(height - 1) * 2 - 1 }
+        // Spelled-out types and small steps: older Swift compilers give up on these as one expression.
+        let aspect: Double = 2.0
+        let w = Double(width), h = Double(height)
+        let xScale: Double = w / (h * aspect)
+        let nx: [Double] = (0..<width).map { (i: Int) -> Double in
+            let unit: Double = Double(i) / (w - 1)
+            return (unit * 2 - 1) * xScale
+        }
+        let ny: [Double] = (0..<height).map { (i: Int) -> Double in
+            let unit: Double = Double(i) / (h - 1)
+            return unit * 2 - 1
+        }
         let irisOuter = iris.mid.scaled(0.55)
 
         let upperOpening = clamp(blink * 0.62, 0.015, 0.70)

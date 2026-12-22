@@ -110,12 +110,12 @@ assert(imageRef(in: "[Image #1][Image #12]", at: 12) == 12)
 assert(imageRef(in: "short", at: 99) == nil)
 print("imageRef ok")
 
-// model labels / display-name matching
-assert(modelLabel("claude-opus-4-5") == "opus 4.5" && modelLabel("claude-fable-5") == "fable 5")
-assert(modelID(displayName: "Opus 5.5") == "claude-opus-5-5")
-assert(modelID(displayName: "Claude Fable 5 (1M context)") == "claude-fable-5")
-assert(modelID(displayName: "Sonnet 4.6") == "claude-sonnet-4-6")
-assert(modelID(displayName: "GPT") == nil)
+// Claude's model list, as `claude -p` answers an initialize request; aliases and "default" fold into full IDs
+assert(modelLabel("claude-opus-4-5") == "opus 4.5" && modelLabel("claude-haiku-4-5-20251001") == "haiku 4.5" && modelLabel("gpt-6-astra") == "gpt-6-astra")
+let listed = ClaudeCLI.parse(#"{"type":"system"}"# + "\n" + #"{"type":"control_response","response":{"response":{"models":[{"value":"default","resolvedModel":"claude-opus-5-6","supportedEffortLevels":["low","max"]},{"value":"opus","resolvedModel":"claude-opus-5-6"},{"value":"claude-haiku-4-5-20251001"}]}}}"# + "\n")
+assert(listed == [AgentModel(id: "claude-opus-5-6", label: "opus 5.6", efforts: ["low", "max"]), AgentModel(id: "claude-haiku-4-5-20251001", label: "haiku 4.5")], "\(listed)")
+assert(ClaudeCLI.parse("error: unknown option") == [])
+assert(PiCLI.parse("provider  model  context  max-out  thinking  images\nopenai    gpt-x  400K     128K     yes       no\n").map(\.id) == ["openai/gpt-x"])
 print("models ok")
 
 // UI language: the setting wins over the system language; scripts get the same language.
@@ -225,3 +225,85 @@ let real = Diff(title: "", text: GitStatus.diff(st.files[0], in: sub2))
 assert(real.added == 1 && real.removed == 0 && real.rows.last?.text == "two", "\(real)")
 assert(Diff(title: "", text: "u/z\n").rows == [.init(kind: .note, old: nil, new: nil, text: "u/z")])
 print("diff ok")
+
+// Which CLI a process is: native, npm (old cli.js, new .exe, shim), and no false hits
+func cli(_ exe: String, _ args: String...) -> String? { agentCLI(executable: exe, args: args)?.id }
+assert(cli("/Users/x/.local/share/claude/versions/2.1.355", "claude") == "claude")
+assert(cli("/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe", "claude") == "claude")
+assert(cli("/opt/homebrew/bin/node", "node", "/opt/homebrew/bin/claude") == "claude")
+assert(cli("/x/.nvm/versions/node/v22/bin/node", "node", "--no-warnings", "/x/lib/node_modules/@anthropic-ai/claude-code/cli.js") == "claude")
+assert(cli("/usr/local/bin/node", "node", "/usr/local/lib/node_modules/@openai/codex/bin/codex.js") == "codex")
+assert(cli("/usr/local/bin/node", "node", "/x/node_modules/@google/gemini-cli/dist/index.js") == "gemini")
+assert(cli("/usr/local/bin/node", "pi") == "pi" && cli("/x/.opencode/bin/opencode", "opencode") == "opencode")
+assert(cli("/p/.claude/worktrees/a/node_modules/esbuild/bin/esbuild", "esbuild") == nil)
+assert(cli("/usr/local/bin/node", "node", "server.js", "claude") == nil && cli("/bin/zsh", "-zsh") == nil)
+assert(arguments(of: getpid()) == CommandLine.arguments && startTime(of: getpid())!.timeIntervalSinceNow < 0)
+print("process ok")
+
+// Where the shell finds the CLIs: noise from a profile is skipped, an alias is looked up in PATH
+write("bin/claude", ""); try! fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: home.path + "/bin/claude")
+let tools = ShellTools.parse("hello\nalias claude='claude -c'\n/opt/x/codex\noki-path\n/usr/bin:\(home.path)/bin\n")
+assert(tools.path.hasSuffix("/bin") && tools.tools == ["claude": home.path + "/bin/claude", "codex": "/opt/x/codex"], "\(tools)")
+assert(ShellTools.parse("nothing") == ShellTools())
+assert(runTool("/bin/cat", [], input: "x") == "x" && runTool("/bin/sleep", ["9"], timeout: 0.2) == "")
+print("tools ok")
+
+// Sessions of the other CLIs, from files in their own formats
+let past = Date.distantPast
+let cx = ".codex/sessions/2026/09/17/rollout-b.jsonl"
+let cxHead = #"{"type":"session_meta","payload":{"id":"c1","cwd":"/p","source":"cli","timestamp":"2026-09-17T08:00:00.000Z"}}"# + "\n" + #"{"type":"turn_context","payload":{"model":"gpt-x"}}"# + "\n" + #"{"type":"event_msg","payload":{"type":"task_started"}}"# + "\n"
+write(cx, cxHead)
+assert(CodexCLI().sessions(cwd: "/p", since: past).map(\.state) == [.working] && CodexCLI().sessions(cwd: "/q", since: past).isEmpty)
+write(cx, cxHead + #"{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":50},"model_context_window":200}}}"# + "\n" + #"{"type":"event_msg","payload":{"type":"task_complete"}}"# + "\n")
+let c1 = CodexCLI().sessions(cwd: "/p", since: past)[0]
+assert(c1.state == .yourTurn && c1.status.modelID == "gpt-x" && c1.status.contextPercent == 25 && c1.status.projectDir == "/p", "\(c1)")
+assert(CodexCLI().sessions(cwd: "/p", since: Date() + 60).isEmpty && c1.file.hasSuffix(cx) && modified(c1.file) > past)
+
+write(".pi/agent/sessions/--a-b--/1_p1.jsonl", #"{"type":"session","id":"p1","cwd":"/a/b","timestamp":"2026-09-17T08:00:00.000Z"}"# + "\n" + #"{"type":"message","message":{"role":"user"}}"# + "\n" + #"{"type":"message","message":{"role":"assistant","provider":"o","model":"m","stopReason":"stop","usage":{"totalTokens":7,"cost":{"total":0.5}}}}"# + "\n")
+let p1 = PiCLI().sessions(cwd: "/a/b", since: past)[0]
+assert(p1.id == "p1" && p1.state == .yourTurn && p1.status.cost == 0.5 && p1.status.modelID == "o/m" && p1.status.contextTokens == 7)
+
+write(".gemini/projects.json", #"{"projects":{"/g":"g"}}"#)
+let gm = ".gemini/tmp/g/chats/session-1.jsonl", gmHead = #"{"sessionId":"g1","startTime":"2026-09-17T08:00:00.000Z","kind":"main"}"# + "\n"
+write(gm, gmHead + #"{"id":"1","type":"user"}"# + "\n" + #"{"$set":{"lastUpdated":"x"}}"# + "\n")
+assert(GeminiCLI().sessions(cwd: "/g", since: past).map(\.state) == [.working])
+write(gm, gmHead + #"{"id":"2","type":"gemini","model":"gemini-x","tokens":{"total":9}}"# + "\n")
+assert(GeminiCLI().sessions(cwd: "/g", since: past)[0].status.model == "gemini-x" && GeminiCLI().sessions(cwd: "/g", since: past)[0].state == .yourTurn)
+
+func sqlite(_ sql: String) {
+    let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+    p.arguments = [home.path + "/.local/share/opencode/opencode.db", sql]; try! p.run(); p.waitUntilExit(); assert(p.terminationStatus == 0)
+}
+assert(OpenCodeCLI().sessions(cwd: "/o", since: past).isEmpty)
+write(".local/share/opencode/opencode.db", "")
+sqlite(#"create table session(id,directory,parent_id,time_created,time_updated,cost); create table message(id,session_id,time_created,data); insert into session values('ses_1','/o',null,1000,2000,0.25),('sub','/o','ses_1',1500,2000,0); insert into message values('a','ses_1',1,'{"role":"user","model":{"providerID":"o","modelID":"m"}}')"#)
+assert(OpenCodeCLI().sessions(cwd: "/o", since: past).map(\.id) == ["ses_1"] && OpenCodeCLI().sessions(cwd: "/o", since: past)[0].state == .working)
+sqlite(#"insert into message values('b','ses_1',2,'{"role":"assistant","providerID":"o","modelID":"m","finish":"stop","time":{"completed":3},"tokens":{"input":5,"output":1,"cache":{"read":4}}}')"#)
+let o1 = OpenCodeCLI().sessions(cwd: "/o", since: past)[0]
+assert(o1.state == .yourTurn && o1.status.contextTokens == 10 && o1.status.cost == 0.25 && o1.status.modelID == "o/m")
+assert(OpenCodeCLI().sessions(cwd: "/o", since: Date()).isEmpty)
+print("sessions ok")
+
+// Which session a tab is in: never another tab's; alone it follows /new, beside another it stays
+func ses(_ id: String, _ t: Double) -> AgentSession { AgentSession(id: id, created: Date(timeIntervalSince1970: t), updated: Date(), status: p1.status, state: .working) }
+let two = [ses("a", 1), ses("b", 2)]
+assert(pickSession(two, bound: nil, taken: ["b"], shared: true)?.id == "a")
+assert(pickSession(two, bound: "a", taken: [], shared: true)?.id == "a" && pickSession(two, bound: "a", taken: [], shared: false)?.id == "b")
+assert(pickSession([], bound: "a", taken: [], shared: false) == nil)
+assert(SavedTab.Resume(transcript: "", model: "o/m", agent: "opencode", session: "ses_1").command == "opencode --session ses_1 --model o/m")
+assert(SavedTab.Resume(transcript: "", model: nil, agent: "codex", session: "x; rm -rf ~").command == nil)
+print("pick ok")
+
+// File watching: a change is reported; a worktree's git folder is watched too; build output is noise
+write("w/.git", "gitdir: ../real/.git/worktrees/w\n")
+assert(watchRoots(of: home.appendingPathComponent("w/")).count == 2 && watchRoots(of: sub2) == [repo.path])
+assert(isNoise("/p/node_modules/x/a.js") && !isNoise("/p/Sources/a.swift") && !isNoise("/p/.git/HEAD"))
+var seen: [String] = []
+let watcher = FileWatcher([repo.path], latency: 0.05) { seen += $0 }
+let until = Date() + 10
+RunLoop.main.run(until: Date() + 0.3)
+write("repo/watched.txt", "x")
+while !seen.contains(where: { $0.hasSuffix("watched.txt") }), Date() < until { RunLoop.main.run(until: Date() + 0.05) }
+assert(seen.contains { $0.hasSuffix("watched.txt") }, "\(seen)")
+withExtendedLifetime(watcher) {}
+print("watch ok")
