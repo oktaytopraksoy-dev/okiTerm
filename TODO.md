@@ -5,7 +5,8 @@ Kodda bilerek ertelenenler `ponytail:` yorumlarında (`/ponytail-debt` ile liste
 
 ## Açık
 
-- [ ] `layoutThumbs` her çıktıda tüm satırlarda `[Image #N]` arıyor, yoğun kullanımda CPU'nun ~1/4'ü (2026-12-22 ölçümü); resim yoksa erken çık (`Drop.swift`)
+- [x] (2026-12-23) `layoutThumbs` her çıktıda tüm satırlarda `[Image #N]` arıyordu; `[` içermeyen satır artık atlanıyor (`Drop.swift`)
+- [ ] Elle test: yeni derlemede `[Image #N]` kareleri hâlâ görünüyor mu, yoğun çıktıda CPU düştü mü (önce: %21-29)
 - [ ] Karar: Rust'a geçiş. Öneri: geçme (kodun ~%89'u macOS arayüzüne bağlı). Skill `.claude/skills/rust-anything`'de, commit'lenmedi; vazgeçilirse klasörü sil. Rust ve CLI kurulu değil
 
 - [ ] Elle test: ayarlar > göz > stil — 26 Naruto gözü, ◂ ▸ ile gez, canlı önizleme; tıklayınca göz kırpar, sharingan türleri döner; seçim yeniden açılışta kalır (`EyeStyle.swift`)
@@ -15,6 +16,8 @@ Kodda bilerek ertelenenler `ponytail:` yorumlarında (`/ponytail-debt` ile liste
 - [x] (2026-12-22) `[Image #N]` kareleri satır sonuna doğru kayıyordu: hücre genişliği piksele yuvarlanmıyordu (`Drop.swift` cellSize)
 
 ### Eklentiler (2026-12-23)
+- [x] README: demo GIF, ekran görüntüleri (`docs/`), kendi karakterini ekleme
+- [ ] Tanıtım videosunu örnek hesapla yeniden çek; eldeki ham kayıtları (masaüstü) olduğu gibi paylaşma. Ekran görüntüleri 2026-12-21'den, yeni kutular görünmüyor
 - [x] Derlemesiz kutu ve tema: `~/.okiterm/boxes`, `~/.okiterm/themes` (`Extensions.swift`); izole kopyada denendi
 - [x] AI rehberi: `CLAUDE.md` = `AGENTS.md`, README "Make it yours"
 - [ ] Elle test: `[ + yeni kutu yazdır ]` ile claude'a kutu yazdır, panelden aç/kapat, klavyeyle gez, yayın modunda gizleniyor mu

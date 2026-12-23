@@ -158,8 +158,10 @@ final class DropTerminal: LocalProcessTerminalView {
         let cell = cellSize
         guard cell.width > 0, cell.height > 0 else { return }
         for (r, row) in terminalStateSnapshot().visibleRows.enumerated() {
-            let widths = row.cellWidths.filter { $0 > 0 }
             let text = row.text
+            // The regex is slow and this runs on every burst of output: skip the rows that can't match.
+            guard text.utf8.contains(UInt8(ascii: "[")) else { continue }
+            let widths = row.cellWidths.filter { $0 > 0 }
             for match in text.matches(of: #/\[Image #(\d+)\]/#) {
                 guard let n = Int(match.output.1), let image = image(number: n) else { continue }
                 let lo = text.distance(from: text.startIndex, to: match.range.lowerBound)

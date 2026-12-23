@@ -2,6 +2,14 @@
 
 A macOS terminal for coding CLIs: Claude Code, Codex, opencode, Gemini CLI and pi.
 
+![Claude Code adds an option to a script in okiTerm while the side panel shows usage, model, context and cost](docs/demo.gif)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/oktaytopraksoy-dev/okiTerm/main/install.sh | sh
+```
+
+## What it does
+
 - **Side panel:** model, context, cost, git changes with diffs, and every running session with what it is doing
   (`▸` working, `✓` your turn, `!` needs approval). A notification when one finishes or waits.
 - **Tabs come back** after a relaunch, with the sessions that ran in them.
@@ -9,10 +17,17 @@ A macOS terminal for coding CLIs: Claude Code, Codex, opencode, Gemini CLI and p
 - **With Claude Code also:** usage limits, subagents, skills and plugins per project, a marketplace search. Near the
   usage limit it can continue the session on a second account, or hand it to Codex with a summary.
 - **Looks:** dark and light color schemes, and an ASCII eye that follows the mouse, in many styles.
+- **Your own character:** a picture of your choice above Claude's input box, its eyes following the mouse
+  ([how to add one](#a-character-above-claudes-input-box)).
 - **Stream mode** (⇧⌘H) hides emails, project names and paths in okiTerm's own UI (not what programs print in the
   terminal).
 
 The interface is in Turkish and English: it follows your macOS language, and can be switched in settings (⌘,).
+
+| | |
+|---|---|
+| **Near the limit:** go on with a second account or Codex<br>![Dialog at 89% usage offering a second account or Codex](docs/limit.png) | **Model and effort** from the tab bar<br>![Open menu with models and effort levels](docs/models.png) |
+| **Todo drawer** for the project's `TODO.md`<br>![Todo list open to the left of the terminal](docs/todo.png) | **Plugin marketplace** in the panel<br>![Marketplace search for git in the side panel](docs/marketplace.png) |
 
 ## Install
 
@@ -56,7 +71,37 @@ to let your coding CLI do it: click `[ + have a box written ]` in the panel, or 
 `~/.okiterm/EXTENDING.md`, which describes both formats. A new box runs only after you turn it on in the panel; it
 has all of your permissions, so read scripts from others first.
 
-**Anything else:** clone the repository, start your CLI in it and say what you want. `AGENTS.md` / `CLAUDE.md` tell it
+### A character above Claude's input box
+
+okiTerm can show a character in the corner above Claude's input box. Its eyes follow the mouse, a click sets it on fire
+for two seconds, and it fades while text runs under it. No characters ship with okiTerm: you add your own pictures.
+
+Make a folder per character, `~/.okiterm/characters/<id>/`, with:
+
+| File | What |
+|---|---|
+| `face.png` | The character, with a transparent background |
+| `iris0.png`, `iris1.png` | The part of each eye that moves, a square picture |
+| `mask0.png`, `mask1.png` | Each eye's opening, opaque where the iris may show; same size as the face |
+| `info.json` | Name, sizes and eye positions |
+
+```json
+{
+  "name": "My character",
+  "width": 240, "height": 280,
+  "moveX": 6, "moveY": 4,
+  "aura": ["FF3A20", "FFC040"],
+  "eyes": [{ "x": 70, "y": 120, "size": 30 }, { "x": 140, "y": 120, "size": 30 }]
+}
+```
+
+Sizes are in face pixels, with `x` and `y` from the top left to the iris square. `moveX` and `moveY` are how far an iris
+travels; `aura` is the flame's outer and inner color (optional). Restart okiTerm, then pick the character in
+settings (⌘,) under "claude character".
+
+### Anything else
+
+Clone the repository, start your CLI in it and say what you want. `AGENTS.md` / `CLAUDE.md` tell it
 where things are. `./build.sh run` builds and opens your version. The installer replaces
 `/Applications/okiTerm.app`, so keep your own build elsewhere, and update with `git pull` instead.
 
@@ -91,7 +136,7 @@ Everything goes through files in `~/.okiterm` (okiTerm's own are rewritten on ev
 | `skills/` | Personal skill library for "add from library". |
 | `libraries.txt` | More skill library folders, one per line (`~` ok, `#` comments). |
 | `boxes/`, `themes/`, `EXTENDING.md` | Your panel boxes and color schemes, and how to write them. |
-| `characters/<id>/` | A picture above Claude's input box, its eyes following the mouse (format in `Buddy.swift`). None ship with okiTerm. |
+| `characters/<id>/` | A picture above Claude's input box, its eyes following the mouse ([format](#a-character-above-claudes-input-box)). None ship with okiTerm. |
 
 Each tab's shell gets `OKITERM_TAB=<id>` so the scripts know which file to write.
 
