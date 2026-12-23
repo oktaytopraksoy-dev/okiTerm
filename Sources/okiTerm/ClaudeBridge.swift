@@ -316,6 +316,15 @@ func inputBoxTop(in rows: [[Character]]) -> Int? {
     return rows[max(top - 2, 0)..<top].firstIndex { String($0).trimmingCharacters(in: .whitespaces).hasSuffix("[-]") } ?? top
 }
 
+/// The rows of the text being typed: everything between the two lines of claude's input box, else the cursor's row.
+func inputRows(cursor: Int, in rows: [[Character]]) -> ClosedRange<Int> {
+    func line(_ r: Int) -> Bool { rows[r].prefix(3) == ["─", "─", "─"] }
+    guard rows.indices.contains(cursor), !line(cursor), inputBoxTop(in: rows) != nil,
+          let top = rows[..<cursor].indices.last(where: line), rows[top + 1].first != " ",
+          let bottom = rows[cursor...].indices.first(where: line) else { return cursor...cursor }
+    return (top + 1)...(bottom - 1)
+}
+
 /// Images claude was sent in a session, by their `[Image #N]` number: each user message in the
 /// transcript lists its numbers in `imagePasteIds` and carries the images, in that order, as base64.
 /// Covers ⌃V pastes and drops alike, and numbering that restarts with each session.

@@ -73,8 +73,9 @@ final class PanelModel: ObservableObject {
     @Published var showUser = false
     @Published private(set) var todos: [Todo] = []
     @Published var showDone = false
-    @Published var adding = false   // typing a new TODO item
+    @Published var adding = false { didSet { if !adding { allSelected = false } } } // typing a new TODO item
     @Published var draft = ""
+    @Published var allSelected = false // ⌘A in the new item or the search: the next key replaces the text
     @Published var query = ""
     @Published var searching = false
     @Published private(set) var note: (text: String, ok: Bool)?
@@ -318,6 +319,20 @@ final class PanelModel: ObservableObject {
     /// Returns true when the panel used the key.
     func key(_ event: NSEvent) -> Bool {
         let mods = event.modifierFlags.intersection([.command, .control, .option])
+        if adding || searching {
+            let text = adding ? draft : query
+            if mods == .command, event.keyCode == 0 { allSelected = !text.isEmpty; return true } // ⌘A
+            let all = allSelected && !text.isEmpty
+            allSelected = false
+            let delete = event.keyCode == 51 || event.keyCode == 117
+            if delete, all || mods == .command { // ⌘⌫ empties it too, like in the terminal
+                if adding { draft = "" } else { query = "" }
+                return true
+            }
+            if all, mods.subtracting(.option).isEmpty, isText(event.characters ?? "") {
+                if adding { draft = "" } else { query = "" }
+            }
+        }
         if !mods.isEmpty { return false } // ⌘ shortcuts keep working
         let chars = event.characters ?? ""
 
@@ -326,7 +341,7 @@ final class PanelModel: ObservableObject {
             case 53: draft = ""; adding = false                 // esc: cancel
             case 36: addTodo()                                  // enter: add, keep typing the next one
             case 51: if !draft.isEmpty { draft.removeLast() }   // ⌫
-            default: if !chars.isEmpty, chars.unicodeScalars.allSatisfy({ $0.value >= 32 && $0.value != 127 && !(0xF700...0xF8FF).contains($0.value) }) {
+            default: if isText(chars) {
                 draft += chars
             }
             }
@@ -377,6 +392,11 @@ final class PanelModel: ObservableObject {
         let i = list.firstIndex { $0.id == cursor } ?? -delta
         cursor = list[min(max(i + delta, 0), list.count - 1)].id
     }
+}
+
+/// Characters a key types; arrows and function keys come as private-use ones.
+func isText(_ chars: String) -> Bool {
+    !chars.isEmpty && chars.unicodeScalars.allSatisfy { $0.value >= 32 && $0.value != 127 && !(0xF700...0xF8FF).contains($0.value) }
 }
 
 // MARK: - View
@@ -564,6 +584,7 @@ struct SidePanel: View {
                     Text("/ ").foregroundStyle(Ansi.yellow)
                     Text(model.query.isEmpty && !model.searching ? L("ara…", "search…") : model.query)
                         .foregroundStyle(model.query.isEmpty ? Ansi.dim : Ansi.white)
+                        .background(model.searching && model.allSelected ? Ansi.blue.opacity(0.5) : .clear)
                     if model.searching { Text("█").foregroundStyle(Ansi.cyan) } // text cursor
                     Spacer()
                     Text("\(model.resultCount)").foregroundStyle(Ansi.dim)
@@ -623,7 +644,7 @@ struct TodoPanel: View {
                             HStack(spacing: 0) {
                                 Text("+ ").foregroundStyle(Ansi.cyan)
                                 if model.adding {
-                                    Text(model.draft).foregroundStyle(Ansi.white)
+                                    Text(model.draft).foregroundStyle(Ansi.white).background(model.allSelected ? Ansi.blue.opacity(0.5) : .clear)
                                     Text("█").foregroundStyle(Ansi.cyan)
                                 } else {
                                     Text(L("ekle…", "add…")).foregroundStyle(Ansi.dim)

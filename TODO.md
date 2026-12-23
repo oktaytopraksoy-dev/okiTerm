@@ -5,6 +5,9 @@ Kodda bilerek ertelenenler `ponytail:` yorumlarında (`/ponytail-debt` ile liste
 
 ## Açık
 
+- [x] (2026-12-23) ⌘A sonrası ⌫ / yazma tüm girişi siler (terminal, Claude'un çok satırlı kutusu, todo, panel araması); başlık şeridine çift tıklama; model menüsü esc ve dışarı tıklamayla kapanır
+- [ ] Elle bak (v0.3.1): Claude kutusunda ⌘A + ⌫ (tuş dizisi gerçek `claude`'da, seçim yalnız zsh'de denendi)
+- [ ] ⌘A kabukta tek satır seçer; alta taşan komutta yalnız imlecin satırı boyanır (⌫ yine hepsini siler)
 - [ ] Fikir (v0.4): haftalık leaderboard — önce yerel XP / seviye / seri / rozet kutusu, sonra isteğe bağlı çevrimiçi sıralama (sunucu + GitHub girişi gerekir). Karar bekliyor
 - [x] (2026-12-23) `layoutThumbs` her çıktıda tüm satırlarda `[Image #N]` arıyordu; `[` içermeyen satır artık atlanıyor (`Drop.swift`)
 - [ ] Elle test: yeni derlemede `[Image #N]` kareleri hâlâ görünüyor mu, yoğun çıktıda CPU düştü mü (önce: %21-29)

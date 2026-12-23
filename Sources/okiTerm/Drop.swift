@@ -116,6 +116,7 @@ final class DropTerminal: LocalProcessTerminalView {
 
     /// A plain click on `[Image #N]` (or its thumbnail) opens that image in a modal; anything else is the terminal's.
     override func mouseDown(with event: NSEvent) {
+        inputSelected = 0
         Tabs.shared.focus(self) // a click in another split pane makes it the current tab
         // Faded means text is under it: then the click is the text's.
         if !buddy.isHidden, buddy.alphaValue == 1, buddy.frame.contains(convert(event.locationInWindow, from: nil)) {
@@ -131,6 +132,9 @@ final class DropTerminal: LocalProcessTerminalView {
         content.addSubview(modal)
         window.makeFirstResponder(modal)
     }
+
+    /// Rows ⌘A selected in the input, 0 when the selection isn't ⌘A's.
+    var inputSelected = 0
 
     private var buddyClick = false
     override func mouseUp(with event: NSEvent) {

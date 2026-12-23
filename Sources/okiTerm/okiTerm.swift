@@ -59,6 +59,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             MainActor.assumeIsolated { Self.handle(event) ? nil : event }
         }
+        NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
+            MainActor.assumeIsolated { Self.click(event) ? nil : event }
+        }
     }
 
     /// ⌘Q with a coding CLI running in any tab asks first.
@@ -88,6 +91,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
     }
 
+    /// A click outside the open model list closes it (and still does its own job). A double click on the
+    /// title strip does what System Settings says: the hidden title bar doesn't do it by itself.
+    @MainActor
+    private static func click(_ event: NSEvent) -> Bool {
+        let tabs = Tabs.shared
+        guard let window = event.window, window === tabs.current?.term.window else { return false }
+        let at = event.locationInWindow
+        let fromTop = CGPoint(x: at.x, y: (window.contentView?.frame.height ?? 0) - at.y)
+        if tabs.showModels, !tabs.modelFrames.values.contains(where: { $0.contains(fromTop) }) { tabs.showModels = false }
+
+        guard event.type == .leftMouseDown, event.clickCount == 2, !window.styleMask.contains(.fullScreen),
+              at.y >= window.contentLayoutRect.maxY, at.y < window.frame.height - 4, at.x > 72 else { return false } // not the resize edge or the traffic lights
+        switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+        case "None": break
+        case "Minimize": window.miniaturize(nil)
+        default: window.zoom(nil) // "Fill" and "Maximize"
+        }
+        return true
+    }
+
     @MainActor
     private static func handle(_ event: NSEvent) -> Bool {
         let tabs = Tabs.shared
@@ -110,7 +133,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             if event.keyCode == 53 { tabs.showSettings = false; return true }
             if !event.modifierFlags.contains(.command) { keymap.key(event); return true }
         }
+        if tabs.showModels, event.keyCode == 53 { tabs.showModels = false; return true }
         let term = window.firstResponder as? LocalProcessTerminalView
+        if let term = term as? DropTerminal, replaceInput(term, event) { return true }
         if panel.focused && term != nil { panel.focused = false; panel.adding = false } // a click moved focus back
 
         if let action = keymap.action(for: event) {
@@ -138,19 +163,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         return false
     }
 
-    /// Selects the text after the prompt on the cursor's row (shell `% `/`$ `, claude `> `/`❯ `).
-    // ponytail: one row only; a wrapped/multi-line input selects its cursor row. OSC 133 marks
-    // would fix the shell side, claude's input box has none.
+    /// Selects the typed text: all of claude's input box, or what follows the prompt on the cursor's row.
+    /// ⌫ then deletes it and typing replaces it, see replaceInput().
+    // ponytail: in a shell one row only; OSC 133 marks would give the whole of a wrapped command.
     @MainActor
     static func selectInput(_ term: LocalProcessTerminalView) {
         let snap = term.terminalStateSnapshot()
-        guard let line = snap.visibleRows.first(where: { $0.row == snap.cursor.row }),
-              let (start, end) = inputRange(Array(line.text)) else { return NSSound.beep() }
-        let cols = line.cellWidths.indices.filter { line.cellWidths[$0] != 0 } // char index → column
-        guard end < cols.count else { return NSSound.beep() }
-        let row = snap.viewportRow + snap.cursor.row // ponytail: assumes the view isn't scrolled up
-        term.setSelectionRange(start: Position(col: cols[start], row: row),
-                               end: Position(col: cols[end] + line.cellWidths[cols[end]], row: row))
+        let rows = snap.visibleRows.map { Array($0.text) }
+        guard let cursor = snap.visibleRows.firstIndex(where: { $0.row == snap.cursor.row }) else { return NSSound.beep() }
+        let ranges = inputRows(cursor: cursor, in: rows).compactMap { r in inputRange(rows[r]).map { (row: r, start: $0.0, end: $0.1) } }
+        guard let first = ranges.first, let last = ranges.last else { return NSSound.beep() }
+        func cols(_ r: Int) -> [Int] { snap.visibleRows[r].cellWidths.indices.filter { snap.visibleRows[r].cellWidths[$0] != 0 } } // char index → column
+        let from = cols(first.row), to = cols(last.row)
+        guard first.start < from.count, last.end < to.count else { return NSSound.beep() }
+        // ponytail: assumes the view isn't scrolled up
+        term.setSelectionRange(start: Position(col: from[first.start], row: snap.viewportRow + snap.visibleRows[first.row].row),
+                               end: Position(col: to[last.end] + snap.visibleRows[last.row].cellWidths[to[last.end]],
+                                             row: snap.viewportRow + snap.visibleRows[last.row].row))
+        (term as? DropTerminal)?.inputSelected = last.row - first.row + 1
+    }
+
+    /// The key after ⌘A: ⌫ empties the input, a character or ⌘V empties it and goes on to take its place.
+    /// True when the key is used up.
+    @MainActor
+    private static func replaceInput(_ term: DropTerminal, _ event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection(Shortcut.relevant)
+        if mods == .command, event.keyCode == 8 { return false } // ⌘C keeps the selection
+        let rows = term.inputSelected
+        term.inputSelected = 0
+        guard rows > 0, term.selectionActive else { return false }
+        let delete = event.keyCode == 51 || event.keyCode == 117
+        let types = mods.subtracting([.shift, .option]).isEmpty && isText(event.characters ?? "")
+        guard delete || types || (mods == .command && event.keyCode == 9) else { return false }
+        term.selectNone()
+        // To the end of the line, then delete back and forward; claude takes one line, then one line break, per key.
+        term.send([0x05] + Array(repeating: 0x15, count: rows * 2) + Array(repeating: 0x0B, count: rows * 2))
+        return delete
     }
 
     /// Columns of the typed text on a row: after the first prompt marker, box borders trimmed.
@@ -228,6 +276,8 @@ final class Tabs: ObservableObject {
     @Published private(set) var account: ClaudeStatus? // current tab's Claude account, see pickAccount()
     @Published var showSettings = false
     @Published var showFind = false
+    @Published var showModels = false // the model list under its chip
+    var modelFrames: [String: CGRect] = [:] // chip and list, from the window's top left: a click elsewhere closes the list
 
     var current: Session? { sessions.first { $0.id == selected } }
 
@@ -982,8 +1032,9 @@ private struct BarButton: View {
 private struct ModelPicker: View {
     @ObservedObject var tabs: Tabs
     @ObservedObject private var catalog = AgentCatalog.shared
-    @State private var open = false
     @State private var hover: String?
+    private var open: Bool { tabs.showModels }
+
 
     var body: some View {
         let cli = tabs.current?.agent ?? ClaudeCLI()
@@ -997,7 +1048,8 @@ private struct ModelPicker: View {
             .lineLimit(1)
             .padding(.leading, 4)
             .contentShape(Rectangle())
-            .onTapGesture { open.toggle() }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { tabs.modelFrames["chip"] = $0 }
+            .onTapGesture { tabs.showModels.toggle() }
             .help(L("CLI, model ve effort (bu sekme)", "CLI, model and effort (this tab)"))
             .overlay(alignment: .topTrailing) {
                 if open {
@@ -1038,12 +1090,12 @@ private struct ModelPicker: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .background(Ansi.bg)
                     .overlay(Rectangle().stroke(Ansi.blue.opacity(0.6), lineWidth: 1))
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { tabs.modelFrames["list"] = $0 }
                     .offset(y: 28)
                     .transition(.opacity)
                 }
             }
             .animation(.easeOut(duration: 0.1), value: open)
-            .onExitCommand { open = false }
     }
 
     private func title(_ text: String) -> some View {
@@ -1064,7 +1116,7 @@ private struct ModelPicker: View {
         .onTapGesture {
             pick()
             tabs.objectWillChange.send()
-            if closes { open = false }
+            if closes { tabs.showModels = false }
         }
     }
 }

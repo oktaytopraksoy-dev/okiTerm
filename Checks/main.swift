@@ -314,6 +314,9 @@ let bar = String(repeating: "─", count: 46), full = String(repeating: "─", c
 assert(inputBoxTop(in: screen(["text", "", bar + "   /\\____/\\", "❯ a", "  b", bar + "   \\  .Y.  /", "  auto"])) == 2)
 assert(inputBoxTop(in: screen([full, "text", "      ^✻\\/✻^ Laundry  [-]", "", full, "❯", full, "  auto"])) == 2)
 assert(inputBoxTop(in: screen([full, " Do you want to proceed?", full])) == nil && inputBoxTop(in: screen(["a", full])) == nil && inputBoxTop(in: []) == nil)
+let typed = screen(["$ old", full, "❯ a", "  b", "  c", full, "  auto"])
+assert(inputRows(cursor: 2, in: typed) == 2...4 && inputRows(cursor: 4, in: typed) == 2...4) // every line of the prompt
+assert(inputRows(cursor: 6, in: typed) == 6...6 && inputRows(cursor: 0, in: screen(["$ ls"])) == 0...0 && inputRows(cursor: 0, in: []) == 0...0)
 print("input box ok")
 
 // Extensions: box headers, output, a hung script killed with its children; theme files; color codes
