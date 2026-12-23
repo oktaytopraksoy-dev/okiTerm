@@ -177,7 +177,10 @@ final class PanelModel: ObservableObject {
         if let session, session.status != nil {
             out.append(Item(id: "compact") { session.runSlash(session.agent.compact) })
         }
-        guard let project else { return out }
+        let extensions = ExtensionModel.shared
+        let extensionItems = extensions.boxes.map { box in Item(id: "box:\(box.id)") { extensions.toggle(box) } }
+            + [Item(id: "box+") { [unowned self] in createBox() }]
+        guard let project else { return out + extensionItems }
         out.append(Item(id: "todo:add") { [unowned self] in
             if !focused || area != .todo { focus(.todo) }
             cursor = "todo:add"
@@ -196,7 +199,7 @@ final class PanelModel: ObservableObject {
         for file in git?.files.prefix(GitBox.limit) ?? [] {
             out.append(Item(id: "git:\(file.path)") { [unowned self] in showDiff(file) })
         }
-        guard AgentCatalog.shared.has("claude") else { return out }
+        guard AgentCatalog.shared.has("claude") else { return out + extensionItems }
         out.append(Item(id: "create") { [unowned self] in createSkill() })
         for skill in skills {
             out.append(Item(id: "skill:\(skill.id)",
@@ -219,7 +222,7 @@ final class PanelModel: ObservableObject {
         for plugin in results {
             out.append(Item(id: "market:\(plugin.id)") { [unowned self] in afterUIEvent { self.install(plugin) } })
         }
-        return out
+        return out + extensionItems
     }
 
     private func addTodo() {
@@ -249,6 +252,16 @@ final class PanelModel: ObservableObject {
         }
         unfocus()
         session.send("\u{15}" + L("skill-creator skill'ini kullanarak bu projeye yeni bir skill oluştur: ", "Use the skill-creator skill to create a new skill for this project: "))
+    }
+
+    /// Types a request for a new panel box into the CLI running in this tab, without sending it.
+    private func createBox() {
+        guard let session, session.runningAgent != nil else {
+            note = (L("önce bu sekmede bir CLI başlat", "start a CLI in this tab first"), false)
+            return
+        }
+        unfocus()
+        session.send("\u{15}" + L("~/.okiterm/EXTENDING.md dosyasını oku ve okiTerm paneline şunu gösteren bir kutu ekle: ", "Read ~/.okiterm/EXTENDING.md and add a box to the okiTerm panel that shows: "))
     }
 
     private func install(_ plugin: MarketPlugin) {
@@ -395,6 +408,7 @@ struct SidePanel: View {
                             marketBox
                         }
                     }
+                    ExtensionBoxes(session: session)
                     if let note = model.note {
                         Text(note.text).foregroundStyle(note.ok ? Ansi.green : Ansi.red)
                     }
@@ -699,7 +713,7 @@ private struct TodoRow: View {
 }
 
 /// `[✓] name` / `[ ] name` (struck through when off).
-private struct Check: View {
+struct Check: View {
     let on: Bool
     let label: String
     var body: some View {
@@ -735,6 +749,7 @@ struct Box<Content: View>: View {
     let title: String
     let color: Color
     @ViewBuilder let content: Content
+    private let scheme = Theme.current // a new background alone must redraw the box too
 
     init(_ title: String, color: Color, @ViewBuilder content: () -> Content) {
         self.title = title

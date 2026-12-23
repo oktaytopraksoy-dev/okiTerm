@@ -408,7 +408,7 @@ private func isoDate(_ any: Any?) -> Date {
 
 /// Runs a program and returns its output, "" on failure. Output goes through a file, not a pipe: a
 /// background job started by someone's shell profile would hold a pipe open forever.
-func runTool(_ tool: String, _ args: [String], path: String? = nil, input: String = "", timeout: TimeInterval = 20) -> String {
+func runTool(_ tool: String, _ args: [String], path: String? = nil, cwd: String? = nil, input: String = "", timeout: TimeInterval = 20) -> String {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("okiterm-" + UUID().uuidString)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
@@ -418,14 +418,14 @@ func runTool(_ tool: String, _ args: [String], path: String? = nil, input: Strin
     let p = Process()
     p.executableURL = URL(fileURLWithPath: tool)
     p.arguments = args
-    p.currentDirectoryURL = dir // an empty folder: no project settings, no trust question
+    p.currentDirectoryURL = cwd.map { URL(fileURLWithPath: $0) } ?? dir // an empty folder: no project settings, no trust question
     if let path { p.environment = ProcessInfo.processInfo.environment.merging(["PATH": path]) { $1 } }
     p.standardInput = stdin
     p.standardOutput = stdout
     p.standardError = FileHandle.nullDevice
     guard (try? p.run()) != nil else { return "" }
     let pid = p.processIdentifier
-    let killer = DispatchWorkItem { kill(pid, SIGKILL) } // interactive shells ignore SIGTERM
+    let killer = DispatchWorkItem { kill(getpgid(pid) == pid ? -pid : pid, SIGKILL) } // with its children; interactive shells ignore SIGTERM
     DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
     p.waitUntilExit()
     killer.cancel()

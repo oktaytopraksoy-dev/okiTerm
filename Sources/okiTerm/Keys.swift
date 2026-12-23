@@ -376,6 +376,7 @@ private struct EyeColorRow: View {
             .padding(.horizontal, 4)
             .contentShape(Rectangle())
             .onTapGesture { hideEyeInClaude.toggle() }
+            BuddyRow()
             Text(L("imleç", "cursor")).foregroundStyle(Ansi.yellow).padding(.top, 10)
             HStack(spacing: 0) {
                 Text(L("kayarak geçsin", "smooth movement")).foregroundStyle(Ansi.white)
@@ -393,6 +394,40 @@ private struct EyeColorRow: View {
             .padding(.horizontal, 4)
             .contentShape(Rectangle())
             .onTapGesture { cursorTrail.toggle() }
+        }
+    }
+}
+
+/// Karakter: who sits above claude's input box.
+private struct BuddyRow: View {
+    @AppStorage(BuddyCharacter.key) private var buddy = ""
+
+    private func step(_ by: Int) {
+        let ids = [""] + BuddyCharacter.all.map(\.id)
+        buddy = ids[((ids.firstIndex(of: buddy) ?? 0) + by + ids.count) % ids.count]
+        for s in Tabs.shared.sessions { (s.term as? DropTerminal)?.placeBuddy() }
+    }
+
+    var body: some View {
+        let character = BuddyCharacter.all.first { $0.id == buddy }
+        Text(L("claude karakteri", "claude character")).foregroundStyle(Ansi.yellow).padding(.top, 10)
+        if BuddyCharacter.all.isEmpty {
+            Text(L("~/.okiterm/characters boş", "~/.okiterm/characters is empty")).foregroundStyle(Ansi.dim).padding(.horizontal, 4)
+        } else {
+            HStack(spacing: 0) {
+                Text(L("karakter", "character")).foregroundStyle(Ansi.white)
+                Spacer()
+                Text("[ ◂ ").foregroundStyle(Ansi.cyan).contentShape(Rectangle()).onTapGesture { step(-1) }
+                Text(character?.info.name ?? L("yok", "none")).foregroundStyle(Ansi.cyan)
+                    .contentShape(Rectangle()).onTapGesture { step(1) }
+                Text(" ▸ ]").foregroundStyle(Ansi.cyan).contentShape(Rectangle()).onTapGesture { step(1) }
+            }
+            .padding(.horizontal, 4)
+            if let character {
+                BuddyPreview(id: character.id)
+                    .frame(width: character.info.width, height: character.info.height)
+                    .frame(maxWidth: .infinity)
+            }
         }
     }
 }

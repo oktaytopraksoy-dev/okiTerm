@@ -275,6 +275,8 @@ final class Tabs: ObservableObject {
     }
 
     private init() {
+        Extensions.install()
+        Theme.custom = Extensions.loadThemes().schemes
         ClaudeBridge.install() // before the first shell: its startup files are in there
         // Reopen last run's tabs in their folders (folders that are gone are skipped), claude sessions included.
         let d = UserDefaults.standard

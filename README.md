@@ -48,6 +48,18 @@ tried with the real programs yet; please open an issue if something is off.
 Two tabs running the same CLI (other than Claude) in the same folder can be told apart only by when their
 sessions started. To add a CLI, write an `AgentCLI` in `Sources/okiTerm/Agents.swift`.
 
+## Make it yours
+
+**Without building:** put a script in `~/.okiterm/boxes` and its output becomes a box in the side panel; put a JSON
+file in `~/.okiterm/themes` and it becomes a color scheme. Both show up right away and survive updates. The easy way is
+to let your coding CLI do it: click `[ + have a box written ]` in the panel, or ask it to read
+`~/.okiterm/EXTENDING.md`, which describes both formats. A new box runs only after you turn it on in the panel; it
+has all of your permissions, so read scripts from others first.
+
+**Anything else:** clone the repository, start your CLI in it and say what you want. `AGENTS.md` / `CLAUDE.md` tell it
+where things are. `./build.sh run` builds and opens your version. The installer replaces
+`/Applications/okiTerm.app`, so keep your own build elsewhere, and update with `git pull` instead.
+
 ## Build
 
 Needs Swift 6.2 or later (Xcode 26, or its Command Line Tools), because SwiftTerm does. With an older Xcode, install
@@ -67,7 +79,7 @@ Icon: `swift Icon/make-icon.swift` regenerates `Icon/AppIcon.icns`.
 
 ## How it talks to Claude
 
-Everything goes through files in `~/.okiterm` (rewritten on every launch):
+Everything goes through files in `~/.okiterm` (okiTerm's own are rewritten on every launch, yours are kept):
 
 | Path | What |
 |---|---|
@@ -78,6 +90,8 @@ Everything goes through files in `~/.okiterm` (rewritten on every launch):
 | `keybindings.json` | Your shortcuts (edit in Settings, ⌘,). |
 | `skills/` | Personal skill library for "add from library". |
 | `libraries.txt` | More skill library folders, one per line (`~` ok, `#` comments). |
+| `boxes/`, `themes/`, `EXTENDING.md` | Your panel boxes and color schemes, and how to write them. |
+| `characters/<id>/` | A picture above Claude's input box, its eyes following the mouse (format in `Buddy.swift`). None ship with okiTerm. |
 
 Each tab's shell gets `OKITERM_TAB=<id>` so the scripts know which file to write.
 

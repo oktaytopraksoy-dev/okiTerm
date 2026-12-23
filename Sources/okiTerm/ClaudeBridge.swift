@@ -306,6 +306,16 @@ func imageRef(in line: String, at index: Int) -> Int? {
     return nil
 }
 
+/// The first row of claude's input box: the upper of its two lines, with the prompt right below it.
+/// `rows` = one character per cell. nil while a dialog is open in its place, or it is scrolled away.
+/// In a narrow terminal the /buddy pet is one line (`… [-]`) above the box: then that line's row.
+func inputBoxTop(in rows: [[Character]]) -> Int? {
+    func line(_ r: Int) -> Bool { rows[r].prefix(3) == ["─", "─", "─"] && rows[r].lazy.filter { $0 == "─" }.count >= 10 }
+    guard let bottom = rows.indices.last(where: line),
+          let top = rows[..<bottom].indices.last(where: line), rows[top + 1].first != " " else { return nil }
+    return rows[max(top - 2, 0)..<top].firstIndex { String($0).trimmingCharacters(in: .whitespaces).hasSuffix("[-]") } ?? top
+}
+
 /// Images claude was sent in a session, by their `[Image #N]` number: each user message in the
 /// transcript lists its numbers in `imagePasteIds` and carries the images, in that order, as base64.
 /// Covers ⌃V pastes and drops alike, and numbering that restarts with each session.

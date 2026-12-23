@@ -117,6 +117,12 @@ final class DropTerminal: LocalProcessTerminalView {
     /// A plain click on `[Image #N]` (or its thumbnail) opens that image in a modal; anything else is the terminal's.
     override func mouseDown(with event: NSEvent) {
         Tabs.shared.focus(self) // a click in another split pane makes it the current tab
+        // Faded means text is under it: then the click is the text's.
+        if !buddy.isHidden, buddy.alphaValue == 1, buddy.frame.contains(convert(event.locationInWindow, from: nil)) {
+            buddyClick = true // claude must not see the release of a click it never got
+            window?.makeFirstResponder(self)
+            return buddy.ignite()
+        }
         guard event.clickCount == 1, event.modifierFlags.intersection([.shift, .option, .command]).isEmpty,
               let image = image(at: convert(event.locationInWindow, from: nil))
         else { return super.mouseDown(with: event) }
@@ -126,12 +132,22 @@ final class DropTerminal: LocalProcessTerminalView {
         window.makeFirstResponder(modal)
     }
 
+    private var buddyClick = false
+    override func mouseUp(with event: NSEvent) {
+        if buddyClick { buddyClick = false } else { super.mouseUp(with: event) }
+    }
+    override func mouseDragged(with event: NSEvent) {
+        if !buddyClick { super.mouseDragged(with: event) }
+    }
+
     // MARK: Thumbnails over `[Image #N]`
 
     private var thumbs: [NSView] = []
 
     private var cellSize: CGSize {
-        CGSize(width: ("W" as NSString).size(withAttributes: [.font: font]).width, height: caretFrame.height)
+        // SwiftTerm snaps cells to whole pixels; unsnapped, the error adds up along the row.
+        let scale = window?.backingScaleFactor ?? 1
+        return CGSize(width: (("W" as NSString).size(withAttributes: [.font: font]).width * scale).rounded() / scale, height: caretFrame.height)
     }
 
     /// Covers each visible `[Image #N]` with a small square of the image and its number.
@@ -156,6 +172,42 @@ final class DropTerminal: LocalProcessTerminalView {
                 thumbs.append(thumb)
             }
         }
+    }
+
+    // MARK: Character above claude's input box
+
+    private let buddy = BuddyView(frame: .zero)
+
+    /// Puts the character picked in settings in the right corner above the input box, faded while text runs under it.
+    func placeBuddy() {
+        let cell = cellSize
+        let active = Tabs.shared.sessions.first { $0.term === self }?.claudeActive == true
+        guard active, let character = BuddyCharacter.chosen, cell.width > 0, cell.height > 0 else { buddy.isHidden = true; return }
+        let state = terminalStateSnapshot()
+        let cols = state.dimensions.cols
+        let rows = state.visibleRows.map { row in
+            var cells: [Character] = []
+            for (c, w) in zip(row.text, row.cellWidths.lazy.filter { $0 > 0 }) {
+                cells.append(c == "\0" ? " " : c)
+                if w == 2 { cells.append(" ") }
+            }
+            return Array(cells.prefix(cols)) + Array(repeating: " ", count: max(cols - cells.count, 0))
+        }
+        guard let top = inputBoxTop(in: rows) else { buddy.isHidden = true; return }
+        let info = character.info
+        // Its own size, less in a small pane.
+        let scale = min(1, bounds.width * 0.35 / info.width, CGFloat(top) * cell.height * 0.7 / info.height)
+        let size = CGSize(width: info.width * scale, height: info.height * scale)
+        guard size.height >= 60 else { buddy.isHidden = true; return }
+        let right = CGFloat(cols) * cell.width - 24 * scale // room for the flames
+        buddy.frame = CGRect(x: right - size.width, y: bounds.height - CGFloat(top) * cell.height, width: size.width, height: size.height)
+        let from = max(Int((right - size.width) / cell.width), 0), high = max(top - Int((size.height / cell.height).rounded(.up)), 0)
+        let covers = rows[high..<top].contains { $0[min(from, $0.count)...].contains { $0 != " " } }
+        let alpha: CGFloat = covers ? 0.25 : 1
+        if buddy.alphaValue != alpha { buddy.alphaValue = alpha }
+        buddy.show(character)
+        buddy.isHidden = false
+        if buddy.superview == nil { addSubview(buddy) }
     }
 
     private static func thumb(_ image: NSImage, number: Int, frame: CGRect, font: NSFont) -> NSView {
@@ -196,6 +248,7 @@ final class DropTerminal: LocalProcessTerminalView {
         hookQueued = false
         smoothCaret.attach(to: self)
         layoutThumbs()
+        placeBuddy()
     }
 
     /// Delegate callbacks can arrive while SwiftTerm holds the terminal lock: hook the caret

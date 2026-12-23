@@ -307,3 +307,37 @@ while !seen.contains(where: { $0.hasSuffix("watched.txt") }), Date() < until { R
 assert(seen.contains { $0.hasSuffix("watched.txt") }, "\(seen)")
 withExtendedLifetime(watcher) {}
 print("watch ok")
+
+// Claude's input box: its upper line, the narrow pet's row, nothing for a dialog or a lone line
+func screen(_ lines: [String]) -> [[Character]] { lines.map { Array($0.padding(toLength: 60, withPad: " ", startingAt: 0)) } }
+let bar = String(repeating: "─", count: 46), full = String(repeating: "─", count: 60)
+assert(inputBoxTop(in: screen(["text", "", bar + "   /\\____/\\", "❯ a", "  b", bar + "   \\  .Y.  /", "  auto"])) == 2)
+assert(inputBoxTop(in: screen([full, "text", "      ^✻\\/✻^ Laundry  [-]", "", full, "❯", full, "  auto"])) == 2)
+assert(inputBoxTop(in: screen([full, " Do you want to proceed?", full])) == nil && inputBoxTop(in: screen(["a", full])) == nil && inputBoxTop(in: []) == nil)
+print("input box ok")
+
+// Extensions: box headers, output, a hung script killed with its children; theme files; color codes
+Extensions.install()
+func box(_ name: String, _ text: String, mode: Int = 0o755) {
+    write(".okiterm/boxes/" + name, text)
+    try! fm.setAttributes([.posixPermissions: mode], ofItemAtPath: home.path + "/.okiterm/boxes/" + name)
+}
+box("a.sh", "#!/bin/sh\n# title: My box\n# every: 0.1\npwd; echo oops >&2")
+box("b", "#!/bin/sh\nyes | cat")
+box("notes.txt", "x", mode: 0o644)
+let boxes = PanelBox.load(Extensions.boxes)
+assert(boxes.map(\.id) == ["a.sh", "b"] && boxes[0].title == "My box" && boxes[0].every == 2 && boxes[1].title == "b" && boxes[1].every == 30)
+let boxOut = boxes[0].run(project: proj.path, path: nil)
+assert(boxOut.count == 2 && boxOut[0].hasSuffix("/proj") && boxOut[1] == "oops", "\(boxOut)")
+assert(boxes[1].run(project: nil, path: nil).count == 40)
+_ = runTool("/bin/sh", ["-c", "sleep 4321 | cat"], timeout: 0.3)
+usleep(200_000)
+assert(runTool("/usr/bin/pgrep", ["-f", "^sleep 4321"]).isEmpty)
+let example = Extensions.guide.components(separatedBy: "```json\n")[1].components(separatedBy: "```")[0]
+write(".okiterm/themes/mine.json", example)
+write(".okiterm/themes/bad.json", example.replacingOccurrences(of: "#101418", with: "#10141"))
+let themes = Extensions.loadThemes()
+assert(themes.broken == ["bad.json"] && themes.schemes.map(\.name) == ["My Theme"] && themes.schemes[0].bg == 0x101418 && !themes.schemes[0].light)
+let runs = colorRuns("a\u{1B}[1;32mb\u{1B}[0mc\u{1B}[2K\u{1B}[91md\u{1B}[38;5;31me")
+assert(runs.map(\.text) == ["a", "b", "c", "d", "e"] && runs.map(\.color) == [nil, 2, nil, 9, 9], "\(runs)")
+print("extensions ok")

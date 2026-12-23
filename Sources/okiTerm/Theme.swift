@@ -1,16 +1,9 @@
 import AppKit
 import SwiftTerm
 
-/// A terminal color scheme: background, text, and the 16 ANSI colors (normal 0-7, then bright 8-15).
-struct Scheme {
-    let name: String, bg: UInt32, fg: UInt32, palette: [UInt32]
-    /// Light background: okiTerm's own UI switches to dark text (see Ansi).
-    var light: Bool { (bg >> 16 & 0xFF) + (bg >> 8 & 0xFF) + (bg & 0xFF) > 384 }
-}
-
 /// okiTerm's look: font, color scheme (picked in settings, kept across launches).
 enum Theme {
-    static let schemes = [
+    private static let builtIn = [
         Scheme(name: "okiTerm", bg: 0x000000, fg: 0xFFFFFF, palette: [
             0x2B2B2B, 0xFF4D5E, 0x3DF58B, 0xFFE14D, 0x3DA9FF, 0xFF5EE0, 0x3DF5F0, 0xE8E8E8,
             0x6E6E6E, 0xFF7A87, 0x7CFFAD, 0xFFF07A, 0x7CC4FF, 0xFF8CEB, 0x7CFFFA, 0xFFFFFF]),
@@ -56,9 +49,13 @@ enum Theme {
             0x6C6F85, 0xD20F39, 0x2F7D1F, 0x9A5F0A, 0x1E66F5, 0xB8409A, 0x0F7077, 0x4C4F69]),
     ]
 
+    /// From ~/.okiterm/themes, see ExtensionModel.
+    static var custom: [Scheme] = []
+    static var schemes: [Scheme] { builtIn.filter { b in !custom.contains { $0.name == b.name } } + custom }
+
     static var current: Scheme {
         let name = UserDefaults.standard.string(forKey: "theme")
-        return schemes.first { $0.name == name } ?? schemes[0]
+        return schemes.first { $0.name == name } ?? builtIn[0]
     }
     static var palette: [UInt32] { current.palette }
     static var background: NSColor { NSColor(hex: current.bg) }
@@ -66,6 +63,10 @@ enum Theme {
     /// Picks a scheme and repaints every terminal, window and the SwiftUI chrome.
     @MainActor static func select(_ name: String, terms: [TerminalView]) {
         UserDefaults.standard.set(name, forKey: "theme")
+        repaint(terms)
+    }
+
+    @MainActor static func repaint(_ terms: [TerminalView]) {
         for t in terms { apply(to: t); t.needsDisplay = true }
         for w in NSApp.windows { w.backgroundColor = background }
         Tabs.shared.objectWillChange.send()

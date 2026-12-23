@@ -5,7 +5,19 @@ Kodda bilerek ertelenenler `ponytail:` yorumlarında (`/ponytail-debt` ile liste
 
 ## Açık
 
+- [ ] `layoutThumbs` her çıktıda tüm satırlarda `[Image #N]` arıyor, yoğun kullanımda CPU'nun ~1/4'ü (2026-12-22 ölçümü); resim yoksa erken çık (`Drop.swift`)
+- [ ] Karar: Rust'a geçiş. Öneri: geçme (kodun ~%89'u macOS arayüzüne bağlı). Skill `.claude/skills/rust-anything`'de, commit'lenmedi; vazgeçilirse klasörü sil. Rust ve CLI kurulu değil
+
 - [ ] Elle test: ayarlar > göz > stil — 26 Naruto gözü, ◂ ▸ ile gez, canlı önizleme; tıklayınca göz kırpar, sharingan türleri döner; seçim yeniden açılışta kalır (`EyeStyle.swift`)
+
+- [ ] Elle test: claude karakteri — ayarlar > claude karakteri > ◂ ▸; giriş kutusunun üstünde sağda, gözler fareyi izler; altına yazı girince soluklaşır, onay sorusunda ve yukarı kaydırınca gizlenir; ⌘G ile dar bölmede küçülür (`Buddy.swift`, `inputBoxTop`)
+- [ ] Elle test: karaktere tıkla → 2 sn alev (rengi karaktere göre), tekrar tıkla → baştan; soluksa tıklama yazıya gider; ayarlardaki önizlemede de çalışır; açık temada görünüyor mu (`BuddyView.ignite`)
+- [x] (2026-12-22) `[Image #N]` kareleri satır sonuna doğru kayıyordu: hücre genişliği piksele yuvarlanmıyordu (`Drop.swift` cellSize)
+
+### Eklentiler (2026-12-23)
+- [x] Derlemesiz kutu ve tema: `~/.okiterm/boxes`, `~/.okiterm/themes` (`Extensions.swift`); izole kopyada denendi
+- [x] AI rehberi: `CLAUDE.md` = `AGENTS.md`, README "Make it yours"
+- [ ] Elle test: `[ + yeni kutu yazdır ]` ile claude'a kutu yazdır, panelden aç/kapat, klavyeyle gez, yayın modunda gizleniyor mu
 
 ### Dış inceleme (2026-12-22, senior dev)
 - [x] README: Swift 6.2 / Xcode 26; `Package.swift` da 6.2 istiyor, eski Xcode net hata verir. SwiftTerm 1.18'e inmek denendi: ayrıca Metal paketi istiyor
@@ -16,7 +28,8 @@ Kodda bilerek ertelenenler `ponytail:` yorumlarında (`/ponytail-debt` ile liste
 - [x] Açık temalar: okiTerm Light, GitHub Light, Solarized Light, Catppuccin Latte
 - [x] CLI adapter: claude, codex, opencode, gemini, pi (`Agents.swift`)
 - [x] `build.sh dmg`, `install.sh`, GitHub Actions dosyası (yerelde denendi)
-- [ ] CI'ı GitHub'da çalıştır, `v0.2.0` tag'i ile ilk DMG'yi yayınla; `install.sh` ondan sonra çalışır
+- [x] CI GitHub'da geçti, `v0.2.0` yayında, `install.sh` gerçek adresten denendi
+- [ ] Tag'le otomatik yayın hiç uçtan uca çalışmadı: GitHub iki kez Mac runner bulamadı, `v0.2.0` DMG'si yerelde derlenip elle yüklendi. Sonraki sürümde bak
 - [ ] Homebrew cask: notarization'dan sonra (şimdi Gatekeeper engeller; Developer ID gerekir)
 - [ ] Elle test: gerçek codex, opencode, gemini, pi ile başlat / durum / bildirim / ⌘Q sonrası geri açma (codex sahte programla denendi; gemini ve pi sadece dokümandaki biçimle)
 - [ ] Elle test: açık temada ayarlar, diff, onay kutusu, ⌘F; claude içinde `/theme` ile açık tema seçilmeli
