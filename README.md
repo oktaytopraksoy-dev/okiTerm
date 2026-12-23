@@ -2,7 +2,7 @@
 
 A macOS terminal for coding CLIs: Claude Code, Codex, opencode, Gemini CLI and pi.
 
-![Claude Code adds an option to a script in okiTerm while the side panel shows usage, model, context and cost](docs/demo.gif)
+![Claude Code adds an option to a script and tests it, while the side panel shows usage, both running sessions, cost and the changed file](docs/demo.gif)
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/oktaytopraksoy-dev/okiTerm/main/install.sh | sh
@@ -26,8 +26,10 @@ The interface is in Turkish and English: it follows your macOS language, and can
 
 | | |
 |---|---|
-| **Near the limit:** go on with a second account or Codex<br>![Dialog at 89% usage offering a second account or Codex](docs/limit.png) | **Model and effort** from the tab bar<br>![Open menu with models and effort levels](docs/models.png) |
-| **Todo drawer** for the project's `TODO.md`<br>![Todo list open to the left of the terminal](docs/todo.png) | **Plugin marketplace** in the panel<br>![Marketplace search for git in the side panel](docs/marketplace.png) |
+| **Split panes**<br>![Claude Code and a shell side by side](docs/split.png) | **Git changes with diffs**<br>![Diff of a changed file over the terminal](docs/diff.png) |
+| **Light themes, and a drawer for the project's `TODO.md`**<br>![Light color scheme with the todo list on the left](docs/light.png) | **An eye that follows the mouse,** here with six styles and themes<br>![ASCII eye looking around while its style and the color scheme change](docs/eyes.gif) |
+
+Recorded in okiTerm with a sample project and account; the Claude Code session is a scripted replay.
 
 ## Install
 
@@ -75,6 +77,8 @@ has all of your permissions, so read scripts from others first.
 
 okiTerm can show a character in the corner above Claude's input box. Its eyes follow the mouse, a click sets it on fire
 for two seconds, and it fades while text runs under it. No characters ship with okiTerm: you add your own pictures.
+
+![A robot above the input box follows the mouse with its eyes, then bursts into flames](docs/character.gif)
 
 Make a folder per character, `~/.okiterm/characters/<id>/`, with:
 

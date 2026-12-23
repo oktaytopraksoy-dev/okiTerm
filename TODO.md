@@ -5,6 +5,7 @@ Kodda bilerek ertelenenler `ponytail:` yorumlarında (`/ponytail-debt` ile liste
 
 ## Açık
 
+- [ ] Fikir (v0.4): haftalık leaderboard — önce yerel XP / seviye / seri / rozet kutusu, sonra isteğe bağlı çevrimiçi sıralama (sunucu + GitHub girişi gerekir). Karar bekliyor
 - [x] (2026-12-23) `layoutThumbs` her çıktıda tüm satırlarda `[Image #N]` arıyordu; `[` içermeyen satır artık atlanıyor (`Drop.swift`)
 - [ ] Elle test: yeni derlemede `[Image #N]` kareleri hâlâ görünüyor mu, yoğun çıktıda CPU düştü mü (önce: %21-29)
 - [ ] Karar: Rust'a geçiş. Öneri: geçme (kodun ~%89'u macOS arayüzüne bağlı). Skill `.claude/skills/rust-anything`'de, commit'lenmedi; vazgeçilirse klasörü sil. Rust ve CLI kurulu değil
@@ -17,7 +18,9 @@ Kodda bilerek ertelenenler `ponytail:` yorumlarında (`/ponytail-debt` ile liste
 
 ### Eklentiler (2026-12-23)
 - [x] README: demo GIF, ekran görüntüleri (`docs/`), kendi karakterini ekleme
-- [ ] Tanıtım videosunu örnek hesapla yeniden çek; eldeki ham kayıtları (masaüstü) olduğu gibi paylaşma. Ekran görüntüleri 2026-12-21'den, yeni kutular görünmüyor
+- [x] README görüntüleri yenilendi (2026-12-23): sahte `$HOME`, canlandırılmış claude oturumu, özgün örnek karakter
+- [ ] Masaüstündeki eski ham tanıtım kayıtlarını paylaşma, örnek hesapla çekilmedi
+- [ ] Karakter, claude açıldıktan sonra ekrana yeni bir şey yazılana kadar görünmüyor: `claudeActive` değişince `placeBuddy` çağrılmıyor (`Drop.swift`); gerçek claude'da denenmedi
 - [x] Derlemesiz kutu ve tema: `~/.okiterm/boxes`, `~/.okiterm/themes` (`Extensions.swift`); izole kopyada denendi
 - [x] AI rehberi: `CLAUDE.md` = `AGENTS.md`, README "Make it yours"
 - [ ] Elle test: `[ + yeni kutu yazdır ]` ile claude'a kutu yazdır, panelden aç/kapat, klavyeyle gez, yayın modunda gizleniyor mu
