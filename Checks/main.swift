@@ -248,6 +248,17 @@ assert(ShellTools.parse("nothing") == ShellTools())
 assert(runTool("/bin/cat", [], input: "x") == "x" && runTool("/bin/sleep", ["9"], timeout: 0.2) == "")
 print("tools ok")
 
+// Plugin install: claude's output can be more than a pipe holds (64 KB)
+write("bin/fake-claude", "#!/bin/sh\nyes x | head -c 200000\necho installed\n")
+try! fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: home.path + "/bin/fake-claude")
+var installed: (Bool, String)?
+Market.install(MarketPlugin(name: "p", marketplace: "m", description: "", category: ""), project: home,
+               claude: home.path + "/bin/fake-claude", path: "/usr/bin:/bin") { installed = ($0, $1) }
+let deadline = Date().addingTimeInterval(10)
+while installed == nil && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+assert(installed?.0 == true && installed?.1 == "installed", "install \(String(describing: installed))")
+print("install ok")
+
 // Sessions of the other CLIs, from files in their own formats
 let past = Date.distantPast
 let cx = ".codex/sessions/2026/09/17/rollout-b.jsonl"

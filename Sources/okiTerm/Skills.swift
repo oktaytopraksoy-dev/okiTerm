@@ -241,11 +241,13 @@ enum Market {
         let out = Pipe()
         process.standardOutput = out
         process.standardError = out
-        process.terminationHandler = { p in
+        do { try process.run() } catch { return done(false, error.localizedDescription) }
+        DispatchQueue.global().async {
+            // Read while it runs: with more than 64 KB of output a full pipe would stop claude before it exits.
             let text = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            process.waitUntilExit()
             let last = text.split(separator: "\n").last.map(String.init) ?? ""
-            DispatchQueue.main.async { done(p.terminationStatus == 0, last) }
+            DispatchQueue.main.async { done(process.terminationStatus == 0, last) }
         }
-        do { try process.run() } catch { done(false, error.localizedDescription) }
     }
 }
