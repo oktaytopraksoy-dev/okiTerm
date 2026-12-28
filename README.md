@@ -46,6 +46,15 @@ with a browser the first time: allow it in System Settings > Privacy & Security 
 
 Then install any of the CLIs above; okiTerm finds them the way your shell does (npm, nvm, Homebrew, native).
 
+To remove it: quit okiTerm, then
+
+```sh
+rm -rf /Applications/okiTerm.app ~/.okiterm
+defaults delete dev.oktay.okiterm
+```
+
+okiTerm does not change your shell files or Claude's settings, so there is nothing to undo there.
+
 ## What works with which CLI
 
 | | Claude Code | Codex | opencode | Gemini CLI | pi |

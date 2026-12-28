@@ -14,8 +14,8 @@ main() {
   tmp="$(mktemp -d)"
   trap 'hdiutil detach -quiet "$tmp/mnt" 2>/dev/null || true; rm -rf "$tmp"' EXIT
   echo "Downloading okiTerm…"
-  curl -fsSL "$base/okiTerm.dmg" -o "$tmp/okiTerm.dmg" || fail "download failed"
-  curl -fsSL "$base/okiTerm.dmg.sha256" -o "$tmp/okiTerm.dmg.sha256" || fail "download failed"
+  curl --proto '=https' --tlsv1.2 -fsSL "$base/okiTerm.dmg" -o "$tmp/okiTerm.dmg" || fail "download failed"
+  curl --proto '=https' --tlsv1.2 -fsSL "$base/okiTerm.dmg.sha256" -o "$tmp/okiTerm.dmg.sha256" || fail "download failed"
   (cd "$tmp" && shasum -a 256 -c okiTerm.dmg.sha256 >/dev/null) || fail "checksum does not match, nothing installed"
 
   hdiutil attach -quiet -nobrowse -readonly -mountpoint "$tmp/mnt" "$tmp/okiTerm.dmg"
@@ -25,7 +25,8 @@ main() {
   ditto "$tmp/mnt/okiTerm.app" "$apps/.okiTerm.new"
   rm -rf "$apps/okiTerm.app"
   mv "$apps/.okiTerm.new" "$apps/okiTerm.app"
-  echo "Installed $apps/okiTerm.app"
+  version="$(plutil -extract CFBundleShortVersionString raw -o - "$apps/okiTerm.app/Contents/Info.plist" 2>/dev/null || true)"
+  echo "Installed okiTerm $version in $apps"
   if pgrep -xq okiTerm; then echo "okiTerm is open: quit it (⌘Q) and open it again to use the new version."; fi
 }
 
