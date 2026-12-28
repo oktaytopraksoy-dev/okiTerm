@@ -79,7 +79,7 @@ enum ClaudeBridge {
             # okiTerm: keep Claude's status JSON for the side panel, then show the user's own status line.
             d="$HOME/.okiterm/state"
             f="$d/${OKITERM_TAB:-none}.json"
-            cat > "$f.tmp" && cp "$f.tmp" "$d/last.json" && mv "$f.tmp" "$f"
+            cat > "$f.tmp" && cp "$f.tmp" "$f.last" && mv "$f.last" "$d/last.json" && mv "$f.tmp" "$f"
             [ -n "$OKITERM_USER_STATUSLINE" ] && sh -c "$OKITERM_USER_STATUSLINE" < "$f"
             exit 0
             """,
